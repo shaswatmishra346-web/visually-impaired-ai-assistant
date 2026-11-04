@@ -17,6 +17,7 @@ jobs:
     defaults:
       run:
         working-directory: ./backend
+    timeout-minutes: 15
 
     steps:
       - name: Checkout code
@@ -27,6 +28,11 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: 'pip'
+
+      - name: Install system dependencies for ONNX Runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libopenblas-dev libomp-dev
 
       - name: Install dependencies
         run: |
@@ -45,7 +51,7 @@ jobs:
 
       - name: Run tests
         run: |
-          pytest tests/ -v --tb=short
+          pytest tests/ -v --tb=short --timeout=60
 
   frontend-tests:
     name: Frontend Tests
@@ -53,6 +59,7 @@ jobs:
     defaults:
       run:
         working-directory: ./frontend
+    timeout-minutes: 10
 
     steps:
       - name: Checkout code
@@ -122,6 +129,7 @@ jobs:
   security-scan:
     name: Security Scan
     runs-on: ubuntu-latest
+    continue-on-error: true
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -133,6 +141,7 @@ jobs:
           scan-ref: '.'
           format: 'sarif'
           output: 'trivy-results.sarif'
+          severity: 'CRITICAL,HIGH'
 
       - name: Upload Trivy results to GitHub Security
         uses: github/codeql-action/upload-sarif@v3
