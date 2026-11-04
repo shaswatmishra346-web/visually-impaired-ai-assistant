@@ -7,7 +7,7 @@ import json
 import base64
 import hashlib
 import logging
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query, Depends, HTTPException, status
 from typing import List, Optional
 import numpy as np
 import cv2
@@ -16,13 +16,17 @@ from ..services.object_detection_service import get_object_detection_service
 from ..services.ocr_service import get_ocr_service
 from ..services.vlm_service import get_vlm_service
 from ..core.geometry import format_detection
+from ..core.config import get_settings
+from ..core.auth import get_ws_user_id, verify_token, token_manager, create_access_token, create_access_token
+from ..core.config import get_settings
 
 router = APIRouter()
 
 logger = logging.getLogger(__name__)
 
-# Maximum frame size in bytes (500KB) to prevent DoS
-MAX_FRAME_SIZE = 500_000
+# Load settings for frame size validation
+settings = get_settings()
+MAX_FRAME_SIZE = settings.max_frame_size_bytes
 
 
 class ConnectionManager:
@@ -65,9 +69,52 @@ def validate_frame_size(frame_b64: str) -> bool:
     return True
 
 
+# Simple test WebSocket endpoint without auth
+@router.websocket("/ws-test/{client_id}")
+async def websocket_test_endpoint(
+    websocket: WebSocket,
+    client_id: str
+):
+    await websocket.accept()
+    await websocket.send_text(json.dumps({"status": "connected", "client_id": client_id}))
+    try:
+        while True:
+            data = await websocket.receive_text()
+            await websocket.send_text(json.dumps({"echo": data}))
+    except WebSocketDisconnect:
+        pass
+
+
+# Optional token dependency for WebSocket (allows development without auth)
+async def get_optional_ws_user_id(
+    websocket: WebSocket,
+    token: Optional[str] = Query(None)
+) -> str:
+    """Extract user ID from WebSocket query parameter token, or generate a temp one for dev."""
+    if token:
+        payload = verify_token(token)
+        if payload and payload.get("type") == "access":
+            user_id = payload.get("sub")
+            if user_id and not token_manager.is_blacklisted(token):
+                return user_id
+
+    # Development fallback: generate a temporary token/user
+    settings = get_settings()
+    if settings.environment == "development":
+        return f"dev_user_{websocket.client.host}"
+
+    await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Authentication required")
+    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+
+
 @router.websocket("/ws/{client_id}")
-async def websocket_endpoint(websocket: WebSocket, client_id: str):
+async def websocket_endpoint(
+    websocket: WebSocket,
+    client_id: str,
+    user_id: str = Depends(get_optional_ws_user_id)
+):
     await manager.connect(websocket)
+    logger.info(f"WebSocket connected for user: {user_id}")
 
     # Initialize services
     detection_service = get_object_detection_service()

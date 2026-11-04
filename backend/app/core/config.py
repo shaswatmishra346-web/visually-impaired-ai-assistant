@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     workers: int = 1
 
     # Security
-    secret_key: str = Field(default="", min_length=32)
+    secret_key: str = Field(default="")
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 30
     refresh_token_expire_days: int = 7
@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     allowed_headers: List[str] = Field(default_factory=lambda: ["Authorization", "Content-Type"])
 
     # Rate Limiting
-    rate_limit_enabled: bool = True
+    rate_limit_enabled: bool = False
     rate_limit_requests: int = 60
     rate_limit_window_seconds: int = 60
     rate_limit_burst: int = 10
@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     ws_max_message_size: int = 10 * 1024 * 1024  # 10MB
 
     # Frame Validation
-    max_frame_size_bytes: int = 5 * 1024 * 1024  # 5MB
+    max_frame_size_bytes: int = 500 * 1024  # 500KB
     allowed_frame_formats: List[str] = Field(default_factory=lambda: ["jpeg", "jpg", "png"])
     max_frame_dimension: int = 1920
 

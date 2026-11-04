@@ -3,7 +3,7 @@ OCR API Endpoint
 Handles optical character recognition requests using the OCRService
 """
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 import base64
 import numpy as np
@@ -13,6 +13,8 @@ import logging
 from typing import List, Dict, Any
 
 from ..services.ocr_service import get_ocr_service
+from ..core.config import get_settings
+from ..core.auth import get_current_user_id
 
 logger = logging.getLogger(__name__)
 
@@ -21,8 +23,9 @@ router = APIRouter()
 # Initialize OCR service (singleton)
 ocr_service = get_ocr_service()
 
-# Maximum frame size in bytes (500KB) to prevent DoS
-MAX_FRAME_SIZE = 500_000
+# Load settings for frame size validation
+settings = get_settings()
+MAX_FRAME_SIZE = settings.max_frame_size_bytes
 
 class FrameRequest(BaseModel):
     frame: str  # base64 encoded JPEG image
@@ -58,7 +61,7 @@ def validate_frame_size(frame_b64: str) -> None:
         )
 
 @router.post("/ocr", response_model=OCRResponse)
-async def perform_ocr(request: FrameRequest):
+async def perform_ocr(request: FrameRequest, user_id: str = Depends(get_current_user_id)):
     """
     Optical Character Recognition using EasyOCR via OCR service.
     """

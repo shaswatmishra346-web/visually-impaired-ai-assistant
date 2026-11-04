@@ -15,8 +15,11 @@ from .config import get_settings
 
 settings = get_settings()
 
-# Password hashing
+# Password hashing for user passwords (bcrypt)
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+# API key hashing (SHA-256, no length limit)
+api_key_context = CryptContext(schemes=["sha256_crypt"], deprecated="auto")
 
 # Security scheme for HTTP endpoints
 security = HTTPBearer(auto_error=False)
@@ -77,6 +80,14 @@ def get_current_user_id(credentials: Optional[HTTPAuthorizationCredentials] = De
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    # Check if token is blacklisted
+    if token_manager.is_blacklisted(credentials.credentials):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token has been revoked",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     return user_id
 
 
@@ -104,6 +115,14 @@ async def get_ws_user_id(
             detail="Invalid token payload",
         )
 
+    # Check if token is blacklisted
+    if token_manager.is_blacklisted(token):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Token has been revoked")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token has been revoked",
+        )
+
     return user_id
 
 
@@ -113,35 +132,90 @@ def generate_api_key() -> str:
 
 
 def hash_api_key(api_key: str) -> str:
-    """Hash an API key for storage."""
-    return pwd_context.hash(api_key)
+    """Hash an API key for storage using SHA-256 (no length limit)."""
+    return api_key_context.hash(api_key)
 
 
 def verify_api_key(plain_key: str, hashed_key: str) -> bool:
     """Verify an API key against its hash."""
-    return pwd_context.verify(plain_key, hashed_key)
+    return api_key_context.verify(plain_key, hashed_key)
 
 
 class TokenManager:
-    """Manage token blacklisting for logout/revocation."""
+    """Manage token blacklisting for logout/revocation using Redis."""
 
     def __init__(self):
-        self._blacklisted: Dict[str, float] = {}  # token -> expiry timestamp
+        self._redis_client = None
+        self._init_redis()
+        # Fallback in-memory store for when Redis is unavailable
+        self._memory_blacklist: Dict[str, float] = {}
+
+    def _init_redis(self):
+        """Initialize Redis connection if available."""
+        try:
+            import redis
+            self._redis_client = redis.Redis(
+                host=settings.redis_host,
+                port=settings.redis_port,
+                db=settings.redis_db,
+                password=settings.redis_password,
+                decode_responses=True,
+                socket_connect_timeout=2,
+                socket_timeout=2,
+            )
+            self._redis_client.ping()
+            logger.info("Redis connection established for token blacklist")
+        except Exception as e:
+            logger.warning(f"Redis not available for token blacklist, using in-memory fallback: {e}")
+            self._redis_client = None
+
+    def _get_redis_key(self, token: str) -> str:
+        return f"token_blacklist:{token}"
 
     def blacklist(self, token: str, expires_at: float):
         """Add token to blacklist."""
-        self._blacklisted[token] = expires_at
-        self._cleanup()
+        # Calculate TTL from expires_at
+        ttl = int(expires_at - time.time())
+        if ttl <= 0:
+            # For very short expiries, still add to memory with 1 second TTL
+            ttl = 1
+
+        if self._redis_client:
+            try:
+                key = self._get_redis_key(token)
+                self._redis_client.setex(key, ttl, "1")
+                return
+            except Exception as e:
+                logger.warning(f"Redis error during blacklist, falling back to memory: {e}")
+
+        # Fallback to memory
+        self._memory_blacklist[token] = expires_at
+        self._cleanup_memory()
 
     def is_blacklisted(self, token: str) -> bool:
         """Check if token is blacklisted."""
-        self._cleanup()
-        return token in self._blacklisted
+        # Always check memory first (handles expired entries cleanup)
+        self._cleanup_memory()
+        if token in self._memory_blacklist:
+            return True
 
-    def _cleanup(self):
-        """Remove expired entries."""
+        if self._redis_client:
+            try:
+                key = self._get_redis_key(token)
+                return self._redis_client.exists(key) > 0
+            except Exception as e:
+                logger.warning(f"Redis error during blacklist check, falling back to memory: {e}")
+
+        return False
+
+    def _cleanup_memory(self):
+        """Remove expired entries from memory store."""
         now = time.time()
-        self._blacklisted = {k: v for k, v in self._blacklisted.items() if v > now}
+        self._memory_blacklist = {k: v for k, v in self._memory_blacklist.items() if v > now}
 
+
+# Import logger after class definition to avoid circular import
+import logging
+logger = logging.getLogger(__name__)
 
 token_manager = TokenManager()

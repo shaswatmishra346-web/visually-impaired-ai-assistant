@@ -39,33 +39,42 @@ class OCRService:
         self.text_count = 0
         self.last_results = []
 
-        # Common OCR error corrections
-        self.ocr_corrections = {
-            # Single character confusions
-            r'\b0\b': 'O',  # standalone zero to capital O
-            r'\bO\b(?=\d)': '0',  # O followed by digit to zero (contextual)
-            r'\b1\b': 'I',  # standalone one to capital I
-            r'\b[lI]\b': '1',  # lowercase L or I to one
-            r'\b5\b': 'S',  # standalone five to S
-            r'\bS\b(?=\d)': '5',  # S followed by digit to 5
-            r'\b8\b': 'B',  # standalone eight to B
-            r'\bB\b(?=\d)': '8',  # B followed by digit to 8
-
-            # Common word corrections
-            r'\bteh\b': 'the',
-            r'\bwth\b': 'with',
-            r'\bthc\b': 'the',
-            r'\bfr\b': 'for',
-            r'\bnm\b': 'name',
-            r'\bpls\b': 'please',
-            r'\bthx\b': 'thanks',
-            r'\bu\b': 'you',
-            r'\br\b': 'are',
+        # Common OCR error corrections - only digit/letter confusions (regex patterns)
+        # Compile digit patterns without IGNORECASE (digits don't have case)
+        # Use negative lookbehind/lookahead for word boundaries (more reliable than \b)
+        self.ocr_corrections_digit = {
+            r'(?<!\w)0(?!\w)': 'O',  # standalone zero to capital O
+            r'(?<!\w)O(?=\d)': '0',  # O followed by digit to zero (contextual)
+            r'(?<!\w)1(?!\w)': 'I',  # standalone one to capital I
+            r'(?<!\w)[lI](?!\w)': '1',  # lowercase L or I to one
+            r'(?<!\w)5(?!\w)': 'S',  # standalone five to S
+            r'(?<!\w)S(?=\d)': '5',  # S followed by digit to 5
+            r'(?<!\w)8(?!\w)': 'B',  # standalone eight to B
+            r'(?<!\w)B(?=\d)': '8',  # B followed by digit to 8
         }
 
-        # Compile regex patterns for efficiency
-        self.correction_patterns = [(re.compile(pattern, re.IGNORECASE), replacement)
-                                  for pattern, replacement in self.ocr_corrections.items()]
+        # Word corrections (case-insensitive) - EMPTY, all word corrections go through ocr_corrections_ci for case preservation
+        self.ocr_corrections_word = {}
+
+        # Case-insensitive word corrections (preserve original case pattern)
+        self.ocr_corrections_ci = {
+            'teh': 'the',
+            'wth': 'with',
+            'thc': 'the',
+            'fr': 'for',
+            'nm': 'name',
+            'pls': 'please',
+            'thx': 'thanks',
+            'u': 'you',
+            'r': 'are',
+        }
+
+        # Compile digit patterns without IGNORECASE (digits don't have case)
+        self.correction_patterns_digit = [(re.compile(pattern), replacement)
+                                          for pattern, replacement in self.ocr_corrections_digit.items()]
+        # Compile word patterns with IGNORECASE
+        self.correction_patterns_word = [(re.compile(pattern, re.IGNORECASE), replacement)
+                                         for pattern, replacement in self.ocr_corrections_word.items()]
 
         # Initialize the EasyOCR reader
         self._initialize_reader()
@@ -97,9 +106,13 @@ class OCRService:
             return [self._convert_numpy(item) for item in obj]
         elif isinstance(obj, dict):
             return {key: self._convert_numpy(value) for key, value in obj.items()}
-        elif hasattr(obj, 'item'):  # numpy scalars
-            return obj.item()
-        elif hasattr(obj, 'tolist'):  # numpy arrays
+        elif hasattr(obj, 'dtype') and hasattr(obj, 'ndim') and obj.ndim == 0:  # numpy 0-d arrays (scalars)
+            val = obj.item()
+            # Handle float32 precision - round to 6 decimal places to get clean values like 0.95
+            if isinstance(val, float):
+                return round(val, 6)
+            return val
+        elif hasattr(obj, 'tolist'):  # numpy arrays (including 1-d, 2-d, etc.)
             return obj.tolist()
         return obj
 
@@ -118,9 +131,43 @@ class OCRService:
 
         corrected_text = text
 
-        # Apply each correction pattern
-        for pattern, replacement in self.correction_patterns:
+        # Handle single-character corrections directly (exact match for standalone chars)
+        single_char_corrections = {
+            '0': 'O',
+            '1': 'I',
+            '5': 'S',
+            '8': 'B',
+        }
+        if corrected_text in single_char_corrections:
+            return single_char_corrections[corrected_text]
+
+        # Apply digit/letter confusion patterns (no IGNORECASE needed for digits)
+        for pattern, replacement in self.correction_patterns_digit:
             corrected_text = pattern.sub(replacement, corrected_text)
+
+        # Apply word correction patterns (with IGNORECASE)
+        for pattern, replacement in self.correction_patterns_word:
+            corrected_text = pattern.sub(replacement, corrected_text)
+
+        # Apply case-insensitive word corrections (preserve case pattern of original)
+        for word, replacement in self.ocr_corrections_ci.items():
+            # Match word boundaries case-insensitively
+            pattern = re.compile(r'\b' + re.escape(word) + r'\b', re.IGNORECASE)
+            def replace_preserving_case(match):
+                matched = match.group()
+                # If original is all uppercase, return uppercase replacement
+                if matched.isupper():
+                    return replacement.upper()
+                # If original has any uppercase letters (mixed case), return uppercase replacement
+                elif any(c.isupper() for c in matched):
+                    return replacement.upper()
+                # If original is capitalized (first letter only), return capitalized replacement
+                elif matched[0].isupper():
+                    return replacement.capitalize()
+                # Otherwise return lowercase replacement
+                else:
+                    return replacement.lower()
+            corrected_text = pattern.sub(replace_preserving_case, corrected_text)
 
         # Additional heuristics
         # Fix repeated characters that are likely OCR errors (4+ repeats only to preserve acronyms)
@@ -161,6 +208,8 @@ class OCRService:
             enhanced_conf *= 0.5  # Penalize empty text
         elif text_len < 2:
             enhanced_conf *= 0.8  # Slightly penalize very short text
+            # Don't apply other boosts for very short text
+            return max(0.0, min(1.0, enhanced_conf))
         elif text_len > 50:
             enhanced_conf *= 0.9  # Slightly penalize very long text (might be multiple lines merged)
 

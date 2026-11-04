@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+ENV/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+server.log
+
+# Model files (large, should be mounted as volumes)
+*.onnx
+*.pt
+*.pth
+
+# Test files
+tests/
+pytest.ini
+
+# Local development
+.env
+.env.local
+
+# Documentation
+*.md
+!README.md

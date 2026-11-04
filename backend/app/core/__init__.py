@@ -12,9 +12,12 @@ from .geometry import (
     MIN_DISTANCE
 )
 
-from .config import settings
-from .auth import get_current_user, create_access_token, verify_token
+from .config import get_settings, Settings
+from .auth import get_current_user_id, get_ws_user_id, create_access_token, verify_token
 from .rate_limit import rate_limiter
+
+# Create a settings instance for backward compatibility
+settings = get_settings()
 
 __all__ = [
     'estimate_distance',
@@ -24,7 +27,10 @@ __all__ = [
     'DEFAULT_FOCAL_FACTOR',
     'MIN_DISTANCE',
     'settings',
-    'get_current_user',
+    'get_settings',
+    'Settings',
+    'get_current_user_id',
+    'get_ws_user_id',
     'create_access_token',
     'verify_token',
     'rate_limiter',

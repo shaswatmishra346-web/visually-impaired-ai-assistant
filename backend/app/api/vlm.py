@@ -7,10 +7,12 @@ import base64
 import numpy as np
 import cv2
 import logging
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 
 from ..services.vlm_service import get_vlm_service
+from ..core.config import get_settings
+from ..core.auth import get_current_user_id
 
 logger = logging.getLogger(__name__)
 
@@ -19,8 +21,9 @@ router = APIRouter()
 # Initialize VLM service (singleton)
 vlm_service = get_vlm_service()
 
-# Maximum frame size in bytes (500KB) to prevent DoS
-MAX_FRAME_SIZE = 500_000
+# Load settings for frame size validation
+settings = get_settings()
+MAX_FRAME_SIZE = settings.max_frame_size_bytes
 
 
 class FrameRequest(BaseModel):
@@ -47,7 +50,7 @@ def validate_frame_size(frame_b64: str) -> None:
 
 
 @router.post("/describe", response_model=VLMResponse)
-async def describe_scene(request: FrameRequest):
+async def describe_scene(request: FrameRequest, user_id: str = Depends(get_current_user_id)):
     """
     Generate scene description using Vision-Language Model (BLIP) via VLMService
     """

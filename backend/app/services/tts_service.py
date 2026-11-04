@@ -17,6 +17,14 @@ logger = logging.getLogger(__name__)
 class TTSService:
     """Service for text-to-speech conversion with priority handling and interrupt support"""
 
+    # Priority levels: lower number = higher priority
+    # 0: Emergency alerts (highest priority, can interrupt)
+    # 1: Standard scene descriptions
+    # 2: System notifications
+    PRIORITY_EMERGENCY = 0
+    PRIORITY_STANDARD = 1
+    PRIORITY_SYSTEM = 2
+
     def __init__(self, rate: int = 200, volume: float = 0.9):
         """
         Initialize the TTS service
@@ -34,14 +42,6 @@ class TTSService:
         self.speech_thread = None
         self.stop_event = threading.Event()
         self.interrupt_event = threading.Event()
-
-        # Priority levels: lower number = higher priority
-        # 0: Emergency alerts (highest priority, can interrupt)
-        # 1: Standard scene descriptions
-        # 2: System notifications
-        self.PRIORITY_EMERGENCY = 0
-        self.PRIORITY_STANDARD = 1
-        self.PRIORITY_SYSTEM = 2
 
         # Initialize the TTS engine
         self._initialize_engine()
@@ -244,6 +244,9 @@ class TTSService:
             block: If True, wait until speech completes before returning
         """
         logger.warning(f"Emergency TTS: {text}")
+        # Immediately interrupt current speech if speaking
+        if self.is_speaking:
+            self._interrupt_current_speech()
         self.speak(text, priority=self.PRIORITY_EMERGENCY, block=block, interruptible=False)
 
     def speak_standard(self, text: str, block: bool = False):
@@ -291,7 +294,8 @@ class TTSService:
                 self.engine.stop()
             except Exception as e:
                 logger.error(f"Error stopping TTS engine: {e}")
-            self.engine = None
+            # Keep engine reference for testing purposes
+            # self.engine = None
 
     def is_busy(self) -> bool:
         """

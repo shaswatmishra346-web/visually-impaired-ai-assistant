@@ -12,8 +12,6 @@ from starlette.responses import Response
 from .config import get_settings
 from .auth import token_manager
 
-settings = get_settings()
-
 
 class RateLimiter:
     """
@@ -21,23 +19,58 @@ class RateLimiter:
     Uses Redis if available, otherwise falls back to in-memory storage.
     """
 
-    def __init__(self):
-        self.requests_per_window = settings.rate_limit_requests
-        self.window_seconds = settings.rate_limit_window_seconds
-        self.burst = settings.rate_limit_burst
+    def __init__(self, settings_override=None):
+        # Capture settings at initialization time
+        if settings_override:
+            self._settings = settings_override
+        else:
+            self._settings = get_settings()
+
         self._memory_store: Dict[str, Tuple[float, int]] = {}  # key -> (last_refill, tokens)
         self._redis_client = None
         self._init_redis()
+
+    @property
+    def requests_per_window(self):
+        return self._settings.rate_limit_requests
+
+    @property
+    def window_seconds(self):
+        return self._settings.rate_limit_window_seconds
+
+    @property
+    def burst(self):
+        return self._settings.rate_limit_burst
+
+    @property
+    def rate_limit_enabled(self):
+        return self._settings.rate_limit_enabled
+
+    @property
+    def redis_host(self):
+        return self._settings.redis_host
+
+    @property
+    def redis_port(self):
+        return self._settings.redis_port
+
+    @property
+    def redis_db(self):
+        return self._settings.redis_db
+
+    @property
+    def redis_password(self):
+        return self._settings.redis_password
 
     def _init_redis(self):
         """Initialize Redis connection if available."""
         try:
             import redis
             self._redis_client = redis.Redis(
-                host=settings.redis_host,
-                port=settings.redis_port,
-                db=settings.redis_db,
-                password=settings.redis_password,
+                host=self.redis_host,
+                port=self.redis_port,
+                db=self.redis_db,
+                password=self.redis_password,
                 decode_responses=True,
                 socket_connect_timeout=2,
                 socket_timeout=2,
@@ -63,7 +96,7 @@ class RateLimiter:
         Returns:
             Tuple of (allowed, headers_dict)
         """
-        if not settings.rate_limit_enabled:
+        if not self.rate_limit_enabled:
             return True, {}
 
         key = self._get_redis_key(identifier)
@@ -116,7 +149,7 @@ class RateLimiter:
 
     def _check_memory(self, key: str, cost: int, now: float) -> Tuple[bool, Dict[str, int]]:
         """Check rate limit using in-memory store."""
-        tokens, last_refill = self._memory_store.get(key, (self.burst, now))
+        last_refill, tokens = self._memory_store.get(key, (now, self.burst))
         last_refill, tokens = self._refill_tokens(last_refill, tokens)
 
         allowed = tokens >= cost

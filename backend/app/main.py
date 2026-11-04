@@ -5,6 +5,7 @@ This file initializes the FastAPI application, configures middleware,
 and includes all API routers.
 """
 
+import json
 import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
@@ -14,6 +15,8 @@ from fastapi.responses import JSONResponse
 from .api import inference, ocr, vlm, tts, websocket
 from .services.object_detection_service import get_object_detection_service
 from .services.vlm_service import get_vlm_service
+from .core.config import get_settings
+from .core.rate_limit import RateLimitMiddleware
 
 # Configure logging
 logging.basicConfig(
@@ -22,8 +25,11 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Maximum frame size in bytes (500KB) to prevent DoS
-MAX_FRAME_SIZE = 500_000
+# Load settings
+settings = get_settings()
+
+# Maximum frame size in bytes from config (default 500KB)
+MAX_FRAME_SIZE = settings.max_frame_size_bytes // 10  # Base64 is ~33% larger, use 1/10 for safety
 
 
 @asynccontextmanager
@@ -86,21 +92,44 @@ app = FastAPI(
 )
 
 # CORS middleware for frontend communication
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],  # In production, restrict to trusted origins
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# TEMPORARILY DISABLED for WebSocket testing
+# Uncomment below and comment out the disabled section above to re-enable
+"""
+# For WebSocket support, we need to allow the upgrade request (GET with Upgrade headers)
+cors_allowed_methods = settings.allowed_methods + ["OPTIONS", "HEAD"]
+# Allow all origins for development (credentials must be False if using "*")
+# For production, use specific origins from settings
+if settings.environment == "development":
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+else:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.allowed_origins,
+        allow_credentials=True,
+        allow_methods=cors_allowed_methods,
+        allow_headers=settings.allowed_headers + ["Upgrade", "Connection", "Sec-WebSocket-Key", "Sec-WebSocket-Version"],
+    )
+"""
+
+# Rate limiting middleware (if enabled)
+if settings.rate_limit_enabled:
+    app.add_middleware(RateLimitMiddleware)
+    logger.info("Rate limiting enabled")
 
 
 # Global exception handler for validation errors
 @app.exception_handler(413)
 async def request_entity_too_large_handler(request: Request, exc):
+    max_kb = settings.max_frame_size_bytes // 1024
     return JSONResponse(
         status_code=413,
-        content={"detail": "Frame size exceeds maximum allowed (500KB). Please reduce image quality or resolution."}
+        content={"detail": f"Frame size exceeds maximum allowed ({max_kb}KB). Please reduce image quality or resolution."}
     )
 
 
@@ -108,12 +137,14 @@ async def request_entity_too_large_handler(request: Request, exc):
 async def validate_frame_size(request: Request, call_next):
     """Middleware to validate frame size in requests"""
     # Check content length for frame endpoints
-    if request.url.path in ["/detect", "/ocr", "/describe"]:
+    if request.url.path in ["/api/detect", "/api/ocr", "/api/describe"]:
         content_length = request.headers.get("content-length")
-        if content_length and int(content_length) > MAX_FRAME_SIZE * 2:  # Base64 is ~33% larger
+        max_allowed = settings.max_frame_size_bytes * 2  # Base64 is ~33% larger
+        if content_length and int(content_length) > max_allowed:
+            max_kb = settings.max_frame_size_bytes // 1024
             return JSONResponse(
                 status_code=413,
-                content={"detail": "Request too large. Maximum frame size is 500KB."}
+                content={"detail": f"Request too large. Maximum frame size is {max_kb}KB."}
             )
     return await call_next(request)
 
@@ -146,8 +177,22 @@ app.include_router(ocr.router, prefix="/api", tags=["ocr"])
 app.include_router(vlm.router, prefix="/api", tags=["vlm"])
 app.include_router(tts.router, prefix="/api", tags=["tts"])
 
-# Add WebSocket route directly (include_router doesn't properly include websocket routes)
+# Original WebSocket route added directly (include_router doesn't properly include websocket routes)
 app.router.websocket("/ws/{client_id}")(websocket.websocket_endpoint)
+
+# Test WebSocket route added directly
+from fastapi import WebSocket, WebSocketDisconnect
+
+@app.websocket("/api/ws-test/{client_id}")
+async def websocket_test_endpoint(websocket: WebSocket, client_id: str):
+    await websocket.accept()
+    await websocket.send_text(json.dumps({"status": "connected", "client_id": client_id}))
+    try:
+        while True:
+            data = await websocket.receive_text()
+            await websocket.send_text(json.dumps({"echo": data}))
+    except WebSocketDisconnect:
+        pass
 
 
 if __name__ == "__main__":

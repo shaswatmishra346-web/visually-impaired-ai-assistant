@@ -3,7 +3,7 @@ Inference API Endpoints
 Handles object detection requests using the ObjectDetectionService
 """
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 import base64
 import numpy as np
@@ -14,6 +14,8 @@ from typing import List, Dict, Any
 
 from ..services.object_detection_service import get_object_detection_service
 from ..core.geometry import estimate_distance, get_direction, format_detection, DEFAULT_FOCAL_FACTOR
+from ..core.config import get_settings
+from ..core.auth import get_current_user_id
 
 logger = logging.getLogger(__name__)
 
@@ -22,8 +24,9 @@ router = APIRouter()
 # Initialize object detection service (singleton)
 detection_service = get_object_detection_service()
 
-# Maximum frame size in bytes (500KB) to prevent DoS
-MAX_FRAME_SIZE = 500_000
+# Load settings for frame size validation
+settings = get_settings()
+MAX_FRAME_SIZE = settings.max_frame_size_bytes
 
 class FrameRequest(BaseModel):
     frame: str  # base64 encoded JPEG image
@@ -63,7 +66,7 @@ def validate_frame_size(frame_b64: str) -> None:
         )
 
 @router.post("/detect", response_model=DetectionResponse)
-async def detect_objects(request: FrameRequest):
+async def detect_objects(request: FrameRequest, user_id: str = Depends(get_current_user_id)):
     """
     Real-time object detection using ONNX YOLO model via detection service.
     """
