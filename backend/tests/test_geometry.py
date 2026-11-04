@@ -3,12 +3,12 @@ Unit tests for geometry utilities.
 """
 import pytest
 from app.core.geometry import (
-    estimate_distance,
-    get_direction,
-    format_detection,
     AVG_HEIGHTS,
     DEFAULT_FOCAL_FACTOR,
-    MIN_DISTANCE
+    MIN_DISTANCE,
+    estimate_distance,
+    format_detection,
+    get_direction,
 )
 
 

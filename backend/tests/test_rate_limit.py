@@ -1,16 +1,15 @@
 """
 Unit tests for rate limiting module.
 """
-import pytest
 import time
-from unittest.mock import patch, MagicMock, AsyncMock
+from unittest.mock import MagicMock, patch
 
+import pytest
+from app.core.config import Settings
 from app.core.rate_limit import (
     RateLimiter,
-    RateLimitMiddleware,
     get_client_identifier,
 )
-from app.core.config import Settings
 
 
 class TestRateLimiter:

@@ -3,14 +3,13 @@ TTS API Endpoint
 Handles text-to-speech conversion requests using the TTSService
 """
 
-from fastapi import APIRouter, HTTPException, Depends
-from pydantic import BaseModel
-import time
 import logging
-from typing import Optional
 
-from ..services.tts_service import get_tts_service
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
 from ..core.auth import get_current_user_id
+from ..services.tts_service import get_tts_service
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +20,7 @@ tts_service = get_tts_service()
 
 class TTSRequest(BaseModel):
     text: str
-    priority: Optional[int] = None  # None = standard priority
+    priority: int | None = None  # None = standard priority
     block: bool = False  # Whether to wait for speech to complete
 
 class TTSResponse(BaseModel):
@@ -66,7 +65,7 @@ async def speak_text(request: TTSRequest, user_id: str = Depends(get_current_use
 
     except Exception as e:
         logger.error(f"Error in TTS request: {e}")
-        raise HTTPException(status_code=500, detail=f"TTS processing failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"TTS processing failed: {e!s}")
 
 @router.post("/speak/emergency", response_model=TTSResponse)
 async def speak_emergency(request: TTSRequest, user_id: str = Depends(get_current_user_id)):
@@ -102,7 +101,7 @@ async def speak_emergency(request: TTSRequest, user_id: str = Depends(get_curren
 
     except Exception as e:
         logger.error(f"Error in emergency TTS request: {e}")
-        raise HTTPException(status_code=500, detail=f"Emergency TTS processing failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Emergency TTS processing failed: {e!s}")
 
 @router.get("/status")
 async def get_tts_status(user_id: str = Depends(get_current_user_id)):
@@ -120,7 +119,7 @@ async def get_tts_status(user_id: str = Depends(get_current_user_id)):
         }
     except Exception as e:
         logger.error(f"Error getting TTS status: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to get TTS status: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to get TTS status: {e!s}")
 
 @router.post("/stop")
 async def stop_tts(user_id: str = Depends(get_current_user_id)):
@@ -135,4 +134,4 @@ async def stop_tts(user_id: str = Depends(get_current_user_id)):
         }
     except Exception as e:
         logger.error(f"Error stopping TTS service: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to stop TTS service: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to stop TTS service: {e!s}")

@@ -8,15 +8,15 @@ and includes all API routers.
 import json
 import logging
 from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from .api import inference, ocr, vlm, tts, websocket
-from .services.object_detection_service import get_object_detection_service
-from .services.vlm_service import get_vlm_service
+from .api import inference, ocr, tts, vlm, websocket
 from .core.config import get_settings
 from .core.rate_limit import RateLimitMiddleware
+from .services.object_detection_service import get_object_detection_service
+from .services.vlm_service import get_vlm_service
 
 # Configure logging
 logging.basicConfig(
@@ -182,6 +182,7 @@ app.router.websocket("/ws/{client_id}")(websocket.websocket_endpoint)
 
 # Test WebSocket route added directly
 from fastapi import WebSocket, WebSocketDisconnect
+
 
 @app.websocket("/api/ws-test/{client_id}")
 async def websocket_test_endpoint(websocket: WebSocket, client_id: str):

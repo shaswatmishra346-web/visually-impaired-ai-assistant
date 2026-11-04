@@ -1,10 +1,9 @@
 """
 Unit tests for TTS service.
 """
-import pytest
-import time
-from unittest.mock import patch, MagicMock, call
+from unittest.mock import MagicMock, patch
 
+import pytest
 from app.services.tts_service import TTSService
 
 
@@ -84,7 +83,7 @@ class TestTTSService:
             try:
                 tts_service.speech_queue.get_nowait()
                 tts_service.speech_queue.task_done()
-            except:
+            except Exception:
                 break
         assert tts_service.is_busy() is False
 
@@ -133,7 +132,7 @@ class TestTTSService:
         mock_voice_male.id = "male_id"
         mock_engine.getProperty.return_value = [mock_voice_male, mock_voice_female]
 
-        service = TTSService()
+        TTSService()
         mock_engine.setProperty.assert_any_call('voice', 'female_id')
 
 

@@ -1,10 +1,10 @@
 """
 Unit tests for OCR service text correction functionality.
 """
-import pytest
-import numpy as np
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
+import numpy as np
+import pytest
 from app.services.ocr_service import OCRService
 
 

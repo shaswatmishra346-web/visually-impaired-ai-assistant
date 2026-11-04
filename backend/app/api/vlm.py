@@ -4,15 +4,16 @@ Handles scene description requests using the VLMService
 """
 
 import base64
-import numpy as np
-import cv2
 import logging
-from fastapi import APIRouter, HTTPException, Depends
+
+import cv2
+import numpy as np
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from ..services.vlm_service import get_vlm_service
-from ..core.config import get_settings
 from ..core.auth import get_current_user_id
+from ..core.config import get_settings
+from ..services.vlm_service import get_vlm_service
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +122,7 @@ async def get_vlm_status():
         }
     except Exception as e:
         logger.error(f"Error getting VLM status: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to get VLM status: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to get VLM status: {e!s}")
 
 
 @router.post("/warmup")
@@ -132,4 +133,4 @@ async def warmup_vlm():
         return {"success": True, "message": "VLM model warmed up"}
     except Exception as e:
         logger.error(f"Error warming up VLM: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to warm up VLM: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to warm up VLM: {e!s}")

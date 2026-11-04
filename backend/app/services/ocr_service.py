@@ -3,13 +3,13 @@ OCR Service
 Handles optical character recognition using EasyOCR with enhancements for accuracy
 """
 
-import time
 import logging
 import re
-from typing import List, Dict, Any, Optional
-import numpy as np
-import cv2
+import time
+from typing import Any
+
 import easyocr
+import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 class OCRService:
     """Service for optical character recognition with accuracy enhancements"""
 
-    def __init__(self, languages: List[str] = ['en'],
+    def __init__(self, languages: list[str] | None = None,
                  gpu: bool = False,
                  confidence_threshold: float = 0.5,
                  enable_postprocessing: bool = True):
@@ -30,6 +30,8 @@ class OCRService:
             confidence_threshold: Minimum confidence for text detection
             enable_postprocessing: Whether to apply text post-processing for accuracy
         """
+        if languages is None:
+            languages = ['en']
         self.languages = languages
         self.gpu = gpu
         self.confidence_threshold = confidence_threshold
@@ -153,20 +155,17 @@ class OCRService:
         for word, replacement in self.ocr_corrections_ci.items():
             # Match word boundaries case-insensitively
             pattern = re.compile(r'\b' + re.escape(word) + r'\b', re.IGNORECASE)
-            def replace_preserving_case(match):
+            def replace_preserving_case(match, repl=replacement):
                 matched = match.group()
                 # If original is all uppercase, return uppercase replacement
-                if matched.isupper():
-                    return replacement.upper()
-                # If original has any uppercase letters (mixed case), return uppercase replacement
-                elif any(c.isupper() for c in matched):
-                    return replacement.upper()
+                if matched.isupper() or any(c.isupper() for c in matched):
+                    return repl.upper()
                 # If original is capitalized (first letter only), return capitalized replacement
                 elif matched[0].isupper():
-                    return replacement.capitalize()
+                    return repl.capitalize()
                 # Otherwise return lowercase replacement
                 else:
-                    return replacement.lower()
+                    return repl.lower()
             corrected_text = pattern.sub(replace_preserving_case, corrected_text)
 
         # Additional heuristics
@@ -197,10 +196,8 @@ class OCRService:
         enhanced_conf = original_confidence
 
         # Boost confidence if text was corrected and looks more plausible
-        if text != corrected_text:
-            # If we made corrections and the result looks like a real word, boost confidence
-            if len(corrected_text) >= 2 and corrected_text.isalpha():
-                enhanced_conf = min(0.95, enhanced_conf + 0.1)
+        if text != corrected_text and len(corrected_text) >= 2 and corrected_text.isalpha():
+            enhanced_conf = min(0.95, enhanced_conf + 0.1)
 
         # Adjust based on text length - very short or very long text might be less reliable
         text_len = len(corrected_text.strip())
@@ -224,7 +221,7 @@ class OCRService:
 
         return max(0.0, min(1.0, enhanced_conf))
 
-    def recognize_text(self, image: np.ndarray) -> List[Dict[str, Any]]:
+    def recognize_text(self, image: np.ndarray) -> list[dict[str, Any]]:
         """
         Recognize text in an image with accuracy enhancements
 
@@ -288,7 +285,7 @@ class OCRService:
             logger.error(f"Error during OCR processing: {e}")
             return []
 
-    def get_performance_stats(self) -> Dict[str, Any]:
+    def get_performance_stats(self) -> dict[str, Any]:
         """
         Get current performance statistics
 
@@ -330,7 +327,7 @@ class OCRService:
 _ocr_service = None
 
 
-def get_ocr_service(languages: List[str] = None,
+def get_ocr_service(languages: list[str] | None = None,
                    gpu: bool = False,
                    confidence_threshold: float = 0.5,
                    enable_postprocessing: bool = True) -> OCRService:

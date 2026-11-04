@@ -2,14 +2,16 @@
 Authentication Module
 JWT-based authentication for WebSocket connections and API endpoints.
 """
-import time
 import secrets
-from datetime import datetime, timedelta
-from typing import Optional, Dict, Any
-from jose import jwt, JWTError
+import time
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import redis
+from fastapi import HTTPException, Query, WebSocket, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from jose import JWTError, jwt
 from passlib.context import CryptContext
-from fastapi import HTTPException, status, Depends, WebSocket, Query
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from .config import get_settings
 
@@ -25,28 +27,28 @@ api_key_context = CryptContext(schemes=["sha256_crypt"], deprecated="auto")
 security = HTTPBearer(auto_error=False)
 
 
-def create_access_token(data: Dict[str, Any], expires_delta: Optional[timedelta] = None) -> str:
+def create_access_token(data: dict[str, Any], expires_delta: timedelta | None = None) -> str:
     """Create a JWT access token."""
     to_encode = data.copy()
     if expires_delta:
-        expire = datetime.utcnow() + expires_delta
+        expire = datetime.now(UTC) + expires_delta
     else:
-        expire = datetime.utcnow() + timedelta(minutes=settings.access_token_expire_minutes)
+        expire = datetime.now(UTC) + timedelta(minutes=settings.access_token_expire_minutes)
     to_encode.update({"exp": expire, "type": "access"})
     encoded_jwt = jwt.encode(to_encode, settings.secret_key, algorithm=settings.algorithm)
     return encoded_jwt
 
 
-def create_refresh_token(data: Dict[str, Any]) -> str:
+def create_refresh_token(data: dict[str, Any]) -> str:
     """Create a JWT refresh token."""
     to_encode = data.copy()
-    expire = datetime.utcnow() + timedelta(days=settings.refresh_token_expire_days)
+    expire = datetime.now(UTC) + timedelta(days=settings.refresh_token_expire_days)
     to_encode.update({"exp": expire, "type": "refresh"})
     encoded_jwt = jwt.encode(to_encode, settings.secret_key, algorithm=settings.algorithm)
     return encoded_jwt
 
 
-def verify_token(token: str) -> Optional[Dict[str, Any]]:
+def verify_token(token: str) -> dict[str, Any] | None:
     """Verify and decode a JWT token."""
     try:
         payload = jwt.decode(token, settings.secret_key, algorithms=[settings.algorithm])
@@ -55,8 +57,12 @@ def verify_token(token: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def get_current_user_id(credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)) -> str:
+def get_current_user_id(
+    credentials: HTTPAuthorizationCredentials | None = None,
+) -> str:
     """Extract user ID from access token (for HTTP endpoints)."""
+    if credentials is None:
+        credentials = security()
     if not credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -148,7 +154,7 @@ class TokenManager:
         self._redis_client = None
         self._init_redis()
         # Fallback in-memory store for when Redis is unavailable
-        self._memory_blacklist: Dict[str, float] = {}
+        self._memory_blacklist: dict[str, float] = {}
 
     def _init_redis(self):
         """Initialize Redis connection if available."""
@@ -165,7 +171,7 @@ class TokenManager:
             )
             self._redis_client.ping()
             logger.info("Redis connection established for token blacklist")
-        except Exception as e:
+        except redis.RedisError as e:
             logger.warning(f"Redis not available for token blacklist, using in-memory fallback: {e}")
             self._redis_client = None
 
@@ -185,7 +191,7 @@ class TokenManager:
                 key = self._get_redis_key(token)
                 self._redis_client.setex(key, ttl, "1")
                 return
-            except Exception as e:
+            except redis.RedisError as e:
                 logger.warning(f"Redis error during blacklist, falling back to memory: {e}")
 
         # Fallback to memory
@@ -203,7 +209,7 @@ class TokenManager:
             try:
                 key = self._get_redis_key(token)
                 return self._redis_client.exists(key) > 0
-            except Exception as e:
+            except redis.RedisError as e:
                 logger.warning(f"Redis error during blacklist check, falling back to memory: {e}")
 
         return False
@@ -216,6 +222,7 @@ class TokenManager:
 
 # Import logger after class definition to avoid circular import
 import logging
+
 logger = logging.getLogger(__name__)
 
 token_manager = TokenManager()

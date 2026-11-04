@@ -1,0 +1,36 @@
+[project]
+name = "assistive-ai-platform"
+version = "1.0.0"
+description = "Assistive AI Platform for Visually Impaired Users"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["backend/app"]
+
+[tool.ruff.lint]
+ignore = [
+    "BLE001",  # Blind exception catches - common in service layers for graceful degradation
+    "S101",    # assert statements - used in tests
+    "S113",    # try-except-continue - used in retry logic
+]
+per-file-ignores = {
+    "tests/*" = ["S101", "S113"],
+    "backend/app/services/*" = ["BLE001"],
+}
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "auto"
+
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = false
+ignore_missing_imports = true

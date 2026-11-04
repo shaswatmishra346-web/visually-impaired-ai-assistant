@@ -4,11 +4,11 @@ Handles text-to-speech conversion for audio output and feedback
 Non-blocking implementation with priority queue and emergency interrupt support
 """
 
-import time
 import logging
-import threading
 import queue
-from typing import Optional, Dict, Any
+import threading
+import time
+
 import pyttsx3
 
 logger = logging.getLogger(__name__)
@@ -119,7 +119,7 @@ class TTSService:
 
                 # Get item from queue with timeout to allow checking stop_event
                 try:
-                    priority, timestamp, text, interruptible = self.speech_queue.get(timeout=0.05)
+                    priority, _timestamp, text, interruptible = self.speech_queue.get(timeout=0.05)
                 except queue.Empty:
                     continue
 
@@ -202,12 +202,12 @@ class TTSService:
                                 logger.info("Emergency queued, interrupting current speech")
                                 self._interrupt_current_speech()
                                 break
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.debug("Error checking queue for emergency: %s", e)
 
             time.sleep(0.01)  # Small sleep to prevent busy waiting
 
-    def speak(self, text: str, priority: int = None, block: bool = False, interruptible: bool = True):
+    def speak(self, text: str, priority: int | None = None, block: bool = False, interruptible: bool = True):
         """
         Add text to the speech queue with specified priority
 

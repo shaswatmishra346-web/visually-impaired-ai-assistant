@@ -1,10 +1,10 @@
 """
 Unit tests for configuration module.
 """
-import pytest
 import os
 from unittest.mock import patch
 
+import pytest
 from app.core.config import Settings, get_settings
 
 
@@ -84,9 +84,10 @@ class TestSettingsValidation:
 
     def test_secret_key_validator_production(self):
         """Test secret key validation in production."""
-        with patch.dict(os.environ, {"ENVIRONMENT": "production"}):
-            with pytest.raises(ValueError, match="SECRET_KEY must be at least 32 characters"):
-                Settings(secret_key="short")
+        with patch.dict(os.environ, {"ENVIRONMENT": "production"}), pytest.raises(
+            ValueError, match="SECRET_KEY must be at least 32 characters"
+        ):
+            Settings(secret_key="short")
 
     def test_secret_key_validator_development(self):
         """Test secret key validation allows short key in development."""
@@ -96,9 +97,10 @@ class TestSettingsValidation:
 
     def test_allowed_origins_validator_production(self):
         """Test CORS origins validation in production."""
-        with patch.dict(os.environ, {"ENVIRONMENT": "production"}):
-            with pytest.raises(ValueError, match="Wildcard CORS origin not allowed"):
-                Settings(allowed_origins=["*"])
+        with patch.dict(os.environ, {"ENVIRONMENT": "production"}), pytest.raises(
+            ValueError, match="Wildcard CORS origin not allowed"
+        ):
+            Settings(allowed_origins=["*"])
 
     def test_allowed_origins_validator_development(self):
         """Test CORS origins allows wildcard in development."""

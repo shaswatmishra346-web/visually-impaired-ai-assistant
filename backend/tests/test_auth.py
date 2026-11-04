@@ -1,19 +1,17 @@
 """
 Unit tests for authentication module.
 """
-import pytest
 import time
-from unittest.mock import patch, MagicMock
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from app.core.auth import (
+    TokenManager,
     create_access_token,
     create_refresh_token,
-    verify_token,
     generate_api_key,
     hash_api_key,
     verify_api_key,
-    TokenManager,
+    verify_token,
 )
 
 

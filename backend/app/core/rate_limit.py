@@ -3,14 +3,11 @@ Rate Limiting Middleware
 Token bucket algorithm for request rate limiting with Redis backend.
 """
 import time
-from typing import Optional, Dict, Tuple
-from collections import defaultdict
-from fastapi import Request, HTTPException, status
+
+from fastapi import HTTPException, Request, status
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import Response
 
 from .config import get_settings
-from .auth import token_manager
 
 
 class RateLimiter:
@@ -26,7 +23,7 @@ class RateLimiter:
         else:
             self._settings = get_settings()
 
-        self._memory_store: Dict[str, Tuple[float, int]] = {}  # key -> (last_refill, tokens)
+        self._memory_store: dict[str, tuple[float, int]] = {}  # key -> (last_refill, tokens)
         self._redis_client = None
         self._init_redis()
 
@@ -82,14 +79,14 @@ class RateLimiter:
     def _get_redis_key(self, identifier: str) -> str:
         return f"ratelimit:{identifier}"
 
-    def _refill_tokens(self, last_refill: float, tokens: int) -> Tuple[float, int]:
+    def _refill_tokens(self, last_refill: float, tokens: int) -> tuple[float, int]:
         """Refill tokens based on elapsed time."""
         now = time.time()
         elapsed = now - last_refill
         new_tokens = min(self.burst, tokens + int(elapsed * self.requests_per_window / self.window_seconds))
         return now, new_tokens
 
-    async def check_rate_limit(self, identifier: str, cost: int = 1) -> Tuple[bool, Dict[str, int]]:
+    async def check_rate_limit(self, identifier: str, cost: int = 1) -> tuple[bool, dict[str, int]]:
         """
         Check if request is within rate limit.
 
@@ -107,7 +104,7 @@ class RateLimiter:
         else:
             return self._check_memory(key, cost, now)
 
-    async def _check_redis(self, key: str, cost: int, now: float) -> Tuple[bool, Dict[str, int]]:
+    async def _check_redis(self, key: str, cost: int, now: float) -> tuple[bool, dict[str, int]]:
         """Check rate limit using Redis."""
         try:
             pipe = self._redis_client.pipeline()
@@ -147,7 +144,7 @@ class RateLimiter:
             # Fallback to memory on Redis error
             return self._check_memory(key, cost, now)
 
-    def _check_memory(self, key: str, cost: int, now: float) -> Tuple[bool, Dict[str, int]]:
+    def _check_memory(self, key: str, cost: int, now: float) -> tuple[bool, dict[str, int]]:
         """Check rate limit using in-memory store."""
         last_refill, tokens = self._memory_store.get(key, (now, self.burst))
         last_refill, tokens = self._refill_tokens(last_refill, tokens)

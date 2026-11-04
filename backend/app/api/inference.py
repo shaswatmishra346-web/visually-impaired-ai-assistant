@@ -3,19 +3,22 @@ Inference API Endpoints
 Handles object detection requests using the ObjectDetectionService
 """
 
-from fastapi import APIRouter, HTTPException, Depends
-from pydantic import BaseModel
 import base64
-import numpy as np
-import cv2
-import time
 import logging
-from typing import List, Dict, Any
+import time
 
-from ..services.object_detection_service import get_object_detection_service
-from ..core.geometry import estimate_distance, get_direction, format_detection, DEFAULT_FOCAL_FACTOR
-from ..core.config import get_settings
+import cv2
+import numpy as np
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
 from ..core.auth import get_current_user_id
+from ..core.config import get_settings
+from ..core.geometry import (
+    DEFAULT_FOCAL_FACTOR,
+    format_detection,
+)
+from ..services.object_detection_service import get_object_detection_service
 
 logger = logging.getLogger(__name__)
 
@@ -32,14 +35,14 @@ class FrameRequest(BaseModel):
     frame: str  # base64 encoded JPEG image
 
 class Detection(BaseModel):
-    bbox: List[float]  # [x_min, y_min, x_max, y_max] in original image coordinates
+    bbox: list[float]  # [x_min, y_min, x_max, y_max] in original image coordinates
     label: str
     confidence: float
     distance: float  # estimated distance in meters (approximate)
     direction: str     # "left", "center", "right" based on horizontal position
 
 class DetectionResponse(BaseModel):
-    detections: List[Detection]
+    detections: list[Detection]
     latency_ms: float
     fps: float
     performance_ok: bool

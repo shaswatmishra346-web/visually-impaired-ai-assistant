@@ -4,11 +4,11 @@ Handles scene description using Vision-Language Models (BLIP)
 Encapsulates model loading and inference for clean separation of concerns.
 """
 
-import time
 import logging
-from typing import Optional
-import numpy as np
+import time
+
 import cv2
+import numpy as np
 import torch
 from PIL import Image
 from transformers import AutoProcessor, BlipForConditionalGeneration

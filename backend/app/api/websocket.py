@@ -3,22 +3,29 @@ WebSocket Endpoint for Real-time Assistive AI Processing
 Handles real-time video frame processing with object detection, OCR, and scene description
 """
 
-import json
 import base64
 import hashlib
+import json
 import logging
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query, Depends, HTTPException, status
-from typing import List, Optional
-import numpy as np
-import cv2
 
+import cv2
+import numpy as np
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
+)
+
+from ..core.auth import token_manager, verify_token
+from ..core.config import get_settings
+from ..core.geometry import format_detection
 from ..services.object_detection_service import get_object_detection_service
 from ..services.ocr_service import get_ocr_service
 from ..services.vlm_service import get_vlm_service
-from ..core.geometry import format_detection
-from ..core.config import get_settings
-from ..core.auth import get_ws_user_id, verify_token, token_manager, create_access_token, create_access_token
-from ..core.config import get_settings
 
 router = APIRouter()
 
@@ -31,7 +38,7 @@ MAX_FRAME_SIZE = settings.max_frame_size_bytes
 
 class ConnectionManager:
     def __init__(self):
-        self.active_connections: List[WebSocket] = []
+        self.active_connections: list[WebSocket] = []
 
     async def connect(self, websocket: WebSocket):
         await websocket.accept()
@@ -50,8 +57,8 @@ class ConnectionManager:
         for connection in self.active_connections:
             try:
                 await connection.send_text(message)
-            except Exception:
-                pass  # Ignore send errors for disconnected clients
+            except Exception as e:
+                logger.debug("Failed to send message to client: %s", e)
 
 
 manager = ConnectionManager()
@@ -64,9 +71,7 @@ def compute_frame_hash(frame_b64: str) -> str:
 
 def validate_frame_size(frame_b64: str) -> bool:
     """Validate frame size to prevent DoS attacks. Returns True if valid, False otherwise."""
-    if len(frame_b64) > MAX_FRAME_SIZE * 2:  # Base64 is ~33% larger
-        return False
-    return True
+    return len(frame_b64) <= MAX_FRAME_SIZE * 2  # Base64 is ~33% larger
 
 
 # Simple test WebSocket endpoint without auth
@@ -88,7 +93,7 @@ async def websocket_test_endpoint(
 # Optional token dependency for WebSocket (allows development without auth)
 async def get_optional_ws_user_id(
     websocket: WebSocket,
-    token: Optional[str] = Query(None)
+    token: str | None = Query(None)
 ) -> str:
     """Extract user ID from WebSocket query parameter token, or generate a temp one for dev."""
     if token:
@@ -122,7 +127,7 @@ async def websocket_endpoint(
     vlm_service = get_vlm_service()
 
     # Frame deduplication
-    last_frame_hash: Optional[str] = None
+    last_frame_hash: str | None = None
 
     try:
         while True:

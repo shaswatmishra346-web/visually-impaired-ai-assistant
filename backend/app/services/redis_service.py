@@ -3,12 +3,11 @@ Redis Service
 Handles state management and caching for the Assistive AI Platform
 """
 
-import time
 import json
 import logging
-from typing import Optional, Any, Dict, List
+from typing import Any
+
 import redis
-from datetime import datetime, timedelta
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +16,7 @@ class RedisService:
     """Service for Redis-based state management and caching"""
 
     def __init__(self, host: str = 'localhost', port: int = 6379,
-                 db: int = 0, password: Optional[str] = None,
+                 db: int = 0, password: str | None = None,
                  default_ttl: int = 300):
         """
         Initialize the Redis service
@@ -75,7 +74,7 @@ class RedisService:
         """Generate a full key with prefix"""
         return f"{prefix}{identifier}"
 
-    def set_frame_hash(self, frame_hash: str, ttl: Optional[int] = None) -> bool:
+    def set_frame_hash(self, frame_hash: str, ttl: int | None = None) -> bool:
         """
         Store a frame hash to prevent duplicate processing
 
@@ -118,8 +117,8 @@ class RedisService:
             logger.error(f"Error checking frame hash: {e}")
             return False
 
-    def set_inference_result(self, frame_hash: str, result: Dict[str, Any],
-                           ttl: Optional[int] = None) -> bool:
+    def set_inference_result(self, frame_hash: str, result: dict[str, Any],
+                           ttl: int | None = None) -> bool:
         """
         Store inference (object detection) result for a frame
 
@@ -144,7 +143,7 @@ class RedisService:
             logger.error(f"Error setting inference result: {e}")
             return False
 
-    def get_inference_result(self, frame_hash: str) -> Optional[Dict[str, Any]]:
+    def get_inference_result(self, frame_hash: str) -> dict[str, Any] | None:
         """
         Get inference result for a frame hash
 
@@ -167,8 +166,8 @@ class RedisService:
             logger.error(f"Error getting inference result: {e}")
             return None
 
-    def set_ocr_result(self, frame_hash: str, result: Dict[str, Any],
-                      ttl: Optional[int] = None) -> bool:
+    def set_ocr_result(self, frame_hash: str, result: dict[str, Any],
+                      ttl: int | None = None) -> bool:
         """
         Store OCR result for a frame
 
@@ -193,7 +192,7 @@ class RedisService:
             logger.error(f"Error setting OCR result: {e}")
             return False
 
-    def get_ocr_result(self, frame_hash: str) -> Optional[Dict[str, Any]]:
+    def get_ocr_result(self, frame_hash: str) -> dict[str, Any] | None:
         """
         Get OCR result for a frame hash
 
@@ -216,8 +215,8 @@ class RedisService:
             logger.error(f"Error getting OCR result: {e}")
             return None
 
-    def set_vlm_result(self, frame_hash: str, result: Dict[str, Any],
-                      ttl: Optional[int] = None) -> bool:
+    def set_vlm_result(self, frame_hash: str, result: dict[str, Any],
+                      ttl: int | None = None) -> bool:
         """
         Store VLM (Vision-Language Model) result for a frame
 
@@ -242,7 +241,7 @@ class RedisService:
             logger.error(f"Error setting VLM result: {e}")
             return False
 
-    def get_vlm_result(self, frame_hash: str) -> Optional[Dict[str, Any]]:
+    def get_vlm_result(self, frame_hash: str) -> dict[str, Any] | None:
         """
         Get VLM result for a frame hash
 
@@ -265,8 +264,8 @@ class RedisService:
             logger.error(f"Error getting VLM result: {e}")
             return None
 
-    def set_session_state(self, session_id: str, state: Dict[str, Any],
-                         ttl: Optional[int] = None) -> bool:
+    def set_session_state(self, session_id: str, state: dict[str, Any],
+                         ttl: int | None = None) -> bool:
         """
         Store session state data
 
@@ -291,7 +290,7 @@ class RedisService:
             logger.error(f"Error setting session state: {e}")
             return False
 
-    def get_session_state(self, session_id: str) -> Optional[Dict[str, Any]]:
+    def get_session_state(self, session_id: str) -> dict[str, Any] | None:
         """
         Get session state data
 
@@ -352,7 +351,7 @@ class RedisService:
             logger.error(f"Error flushing Redis database: {e}")
             return False
 
-    def get_info(self) -> Dict[str, Any]:
+    def get_info(self) -> dict[str, Any]:
         """
         Get Redis server information and statistics
 
@@ -392,7 +391,7 @@ _redis_service = None
 
 
 def get_redis_service(host: str = 'localhost', port: int = 6379,
-                     db: int = 0, password: Optional[str] = None,
+                     db: int = 0, password: str | None = None,
                      default_ttl: int = 300) -> RedisService:
     """
     Get or create the singleton Redis service instance

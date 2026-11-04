@@ -3,11 +3,11 @@ ONNX Model Wrapper for Object Detection
 Handles loading and inference with YOLO models in ONNX format
 """
 
+import logging
+
+import cv2
 import numpy as np
 import onnxruntime as ort
-from typing import Dict, List, Tuple
-import logging
-import cv2
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +77,7 @@ class ONNXObjectDetector:
             logger.error(f"Failed to load ONNX model: {e}")
             raise
 
-    def preprocess(self, image: np.ndarray) -> Tuple[np.ndarray, float, Tuple[int, int], Tuple[int, int]]:
+    def preprocess(self, image: np.ndarray) -> tuple[np.ndarray, float, tuple[int, int], tuple[int, int]]:
         """
         Preprocess image for YOLO model input
 
@@ -114,9 +114,9 @@ class ONNXObjectDetector:
 
         return batched, scale, (new_width, new_height), (target_width, target_height)
 
-    def postprocess(self, outputs: List[np.ndarray], scale: float,
-                   pad_size: Tuple[int, int], target_size: Tuple[int, int],
-                   original_shape: Tuple[int, int]) -> List[Dict]:
+    def postprocess(self, outputs: list[np.ndarray], scale: float,
+                   pad_size: tuple[int, int], target_size: tuple[int, int],
+                   original_shape: tuple[int, int]) -> list[dict]:
         """
         Postprocess model outputs to get detections
 
@@ -173,7 +173,7 @@ class ONNXObjectDetector:
         # Need to map back to original image space:
         # 1. Clip to valid region (resized image area within padded space)
         # 2. Scale from resized space to original space using 1/scale
-        target_width, target_height = target_size
+        _target_width, _target_height = target_size
         new_width, new_height = pad_size
         orig_height, orig_width = original_shape
 
@@ -226,7 +226,7 @@ class ONNXObjectDetector:
 
         return detections
 
-    def detect(self, image: np.ndarray) -> List[Dict]:
+    def detect(self, image: np.ndarray) -> list[dict]:
         """
         Perform object detection on an image
 
@@ -253,7 +253,7 @@ class ONNXObjectDetector:
             logger.error(f"Error during object detection: {e}")
             return []
 
-    def draw_detections(self, image: np.ndarray, detections: List[Dict]) -> np.ndarray:
+    def draw_detections(self, image: np.ndarray, detections: list[dict]) -> np.ndarray:
         """
         Draw detection results on image
 
@@ -290,7 +290,7 @@ class ONNXObjectDetector:
 _detector_instance = None
 
 
-def get_object_detector(model_path: str = None) -> ONNXObjectDetector:
+def get_object_detector(model_path: str | None = None) -> ONNXObjectDetector:
     """
     Get or create the singleton object detector instance
 

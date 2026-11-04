@@ -3,18 +3,18 @@ OCR API Endpoint
 Handles optical character recognition requests using the OCRService
 """
 
-from fastapi import APIRouter, HTTPException, Depends
-from pydantic import BaseModel
 import base64
-import numpy as np
-import cv2
-import time
 import logging
-from typing import List, Dict, Any
+import time
 
-from ..services.ocr_service import get_ocr_service
-from ..core.config import get_settings
+import cv2
+import numpy as np
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
 from ..core.auth import get_current_user_id
+from ..core.config import get_settings
+from ..services.ocr_service import get_ocr_service
 
 logger = logging.getLogger(__name__)
 

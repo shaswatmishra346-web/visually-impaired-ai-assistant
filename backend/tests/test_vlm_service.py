@@ -1,10 +1,10 @@
 """
 Unit tests for VLM service.
 """
-import pytest
-import numpy as np
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
+import numpy as np
+import pytest
 from app.services.vlm_service import VLMService
 
 

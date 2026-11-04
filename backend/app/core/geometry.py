@@ -4,10 +4,9 @@ Shared utilities for distance estimation and direction calculation.
 Used by both inference API and WebSocket handler to avoid code duplication.
 """
 
-from typing import Dict
 
 # Average heights of objects in meters (rough estimates for distance calculation)
-AVG_HEIGHTS: Dict[str, float] = {
+AVG_HEIGHTS: dict[str, float] = {
     "person": 1.7,
     "bicycle": 1.0,
     "car": 1.5,

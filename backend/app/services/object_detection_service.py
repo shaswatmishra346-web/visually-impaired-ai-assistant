@@ -3,11 +3,11 @@ Object Detection Service
 Handles real-time object detection using ONNX models
 """
 
-import time
 import logging
-from typing import Dict, List, Optional
+import time
+
 import numpy as np
-import cv2
+
 from ..models.onnx_model import get_object_detector
 
 logger = logging.getLogger(__name__)
@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 class ObjectDetectionService:
     """Service for real-time object detection"""
 
-    def __init__(self, model_path: str = None, target_fps: int = 15,
+    def __init__(self, model_path: str | None = None, target_fps: int = 15,
                  max_latency_ms: float = 50.0):
         """
         Initialize the object detection service
@@ -36,7 +36,7 @@ class ObjectDetectionService:
         logger.info(f"ObjectDetectionService initialized with target FPS: {target_fps}, "
                    f"max latency: {max_latency_ms}ms")
 
-    def detect_objects(self, frame: np.ndarray) -> Dict:
+    def detect_objects(self, frame: np.ndarray) -> dict:
         """
         Detect objects in a frame with performance monitoring
 
@@ -88,7 +88,7 @@ class ObjectDetectionService:
 
         return result
 
-    def get_performance_stats(self) -> Dict:
+    def get_performance_stats(self) -> dict:
         """
         Get current performance statistics
 
@@ -130,7 +130,7 @@ class ObjectDetectionService:
 _detection_service = None
 
 
-def get_object_detection_service(model_path: str = None) -> ObjectDetectionService:
+def get_object_detection_service(model_path: str | None = None) -> ObjectDetectionService:
     """
     Get or create the singleton object detection service instance
 

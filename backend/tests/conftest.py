@@ -1,15 +1,16 @@
 """
 Pytest configuration and shared fixtures.
 """
-import sys
 import os
+import sys
 
 # Add the backend directory to Python path
 backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, backend_dir)
 
-import pytest
 from unittest.mock import MagicMock
+
+import pytest
 
 
 @pytest.fixture
@@ -36,9 +37,9 @@ def reset_singletons():
     # Reset any module-level singletons
     import app.services.object_detection_service as obj_det
     import app.services.ocr_service as ocr_svc
-    import app.services.vlm_service as vlm_svc
     import app.services.tts_service as tts_svc
-    import app.models.onnx_model as onnx_model
+    import app.services.vlm_service as vlm_svc
+    from app.models import onnx_model
 
     obj_det._detection_service = None
     ocr_svc._ocr_service = None
