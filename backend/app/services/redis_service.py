@@ -5,19 +5,27 @@ Handles state management and caching for the Assistive AI Platform
 
 import json
 import logging
-from typing import Any
+import threading
+import time
+from typing import Any, Callable, TypeVar
 
 import redis
+from redis.connection import ConnectionPool
 
 logger = logging.getLogger(__name__)
 
+T = TypeVar('T')
+
 
 class RedisService:
-    """Service for Redis-based state management and caching"""
+    """Service for Redis-based state management and caching with connection pooling and retry logic"""
 
     def __init__(self, host: str = 'localhost', port: int = 6379,
                  db: int = 0, password: str | None = None,
-                 default_ttl: int = 300):
+                 default_ttl: int = 300,
+                 max_retries: int = 3,
+                 retry_delay: float = 0.5,
+                 pool_size: int = 10):
         """
         Initialize the Redis service
 
@@ -27,14 +35,23 @@ class RedisService:
             db: Redis database number
             password: Redis password (if required)
             default_ttl: Default time-to-live for cached items in seconds
+            max_retries: Maximum number of connection retries
+            retry_delay: Delay between retries in seconds
+            pool_size: Connection pool size
         """
         self.host = host
         self.port = port
         self.db = db
         self.password = password
         self.default_ttl = default_ttl
-        self.client = None
+        self.max_retries = max_retries
+        self.retry_delay = retry_delay
+        self.pool_size = pool_size
+
+        self._pool: ConnectionPool | None = None
+        self.client: redis.Redis | None = None
         self.is_connected = False
+        self._connection_lock = threading.Lock()
 
         # Key prefixes for different types of data
         self.KEY_PREFIX_FRAME_HASH = "frame_hash:"
@@ -47,28 +64,77 @@ class RedisService:
         self._connect()
 
     def _connect(self):
-        """Establish connection to Redis server"""
-        try:
-            self.client = redis.Redis(
-                host=self.host,
-                port=self.port,
-                db=self.db,
-                password=self.password,
-                decode_responses=True,  # Automatically decode responses to strings
-                socket_connect_timeout=5,
-                socket_timeout=5,
-                retry_on_timeout=True
-            )
+        """Establish connection to Redis server with connection pooling"""
+        with self._connection_lock:
+            try:
+                # Create connection pool
+                self._pool = ConnectionPool(
+                    host=self.host,
+                    port=self.port,
+                    db=self.db,
+                    password=self.password,
+                    decode_responses=True,
+                    socket_connect_timeout=5,
+                    socket_timeout=5,
+                    retry_on_timeout=True,
+                    max_connections=self.pool_size,
+                    health_check_interval=30
+                )
 
-            # Test connection
-            self.client.ping()
-            self.is_connected = True
-            logger.info(f"Connected to Redis at {self.host}:{self.port}")
+                self.client = redis.Redis(connection_pool=self._pool)
 
-        except Exception as e:
-            logger.error(f"Failed to connect to Redis: {e}")
-            self.is_connected = False
-            self.client = None
+                # Test connection
+                self.client.ping()
+                self.is_connected = True
+                logger.info(f"Connected to Redis at {self.host}:{self.port} with pool size {self.pool_size}")
+
+            except Exception as e:
+                logger.error(f"Failed to connect to Redis: {e}")
+                self.is_connected = False
+                self.client = None
+                self._pool = None
+
+    def _reconnect(self) -> bool:
+        """Attempt to reconnect to Redis"""
+        logger.info("Attempting to reconnect to Redis...")
+        self._connect()
+        return self.is_connected
+
+    def _execute_with_retry(self, operation: Callable[[], T]) -> T:
+        """
+        Execute a Redis operation with retry logic.
+
+        Args:
+            operation: Callable that performs the Redis operation
+
+        Returns:
+            Result of the operation
+
+        Raises:
+            Exception: If all retries fail
+        """
+        last_exception = None
+
+        for attempt in range(self.max_retries + 1):
+            try:
+                if not self.is_connected or self.client is None:
+                    if not self._reconnect():
+                        raise redis.ConnectionError("Unable to establish Redis connection")
+
+                return operation()
+
+            except (redis.ConnectionError, redis.TimeoutError, redis.RedisError) as e:
+                last_exception = e
+                logger.warning(f"Redis operation failed (attempt {attempt + 1}/{self.max_retries + 1}): {e}")
+
+                if attempt < self.max_retries:
+                    # Mark as disconnected to force reconnect on next attempt
+                    self.is_connected = False
+                    time.sleep(self.retry_delay * (attempt + 1))  # Exponential backoff
+                else:
+                    logger.error(f"Redis operation failed after {self.max_retries + 1} attempts")
+
+        raise last_exception
 
     def _get_key(self, prefix: str, identifier: str) -> str:
         """Generate a full key with prefix"""
@@ -85,14 +151,13 @@ class RedisService:
         Returns:
             True if successful, False otherwise
         """
-        if not self.is_connected:
-            return False
+        def _op():
+            key = self._get_key(self.KEY_PREFIX_FRAME_HASH, frame_hash)
+            ttl_val = ttl or self.default_ttl
+            return self.client.setex(key, ttl_val, "1")
 
         try:
-            key = self._get_key(self.KEY_PREFIX_FRAME_HASH, frame_hash)
-            ttl = ttl or self.default_ttl
-            result = self.client.setex(key, ttl, "1")
-            return bool(result)
+            return self._execute_with_retry(_op)
         except Exception as e:
             logger.error(f"Error setting frame hash: {e}")
             return False
@@ -107,12 +172,12 @@ class RedisService:
         Returns:
             True if frame was recently processed, False otherwise
         """
-        if not self.is_connected:
-            return False
-
-        try:
+        def _op():
             key = self._get_key(self.KEY_PREFIX_FRAME_HASH, frame_hash)
             return self.client.exists(key) > 0
+
+        try:
+            return self._execute_with_retry(_op)
         except Exception as e:
             logger.error(f"Error checking frame hash: {e}")
             return False
@@ -130,15 +195,14 @@ class RedisService:
         Returns:
             True if successful, False otherwise
         """
-        if not self.is_connected:
-            return False
+        def _op():
+            key = self._get_key(self.KEY_PREFIX_INFERENCE_RESULT, frame_hash)
+            ttl_val = ttl or self.default_ttl
+            value = json.dumps(result)
+            return self.client.setex(key, ttl_val, value)
 
         try:
-            key = self._get_key(self.KEY_PREFIX_INFERENCE_RESULT, frame_hash)
-            ttl = ttl or self.default_ttl
-            value = json.dumps(result)
-            result = self.client.setex(key, ttl, value)
-            return bool(result)
+            return self._execute_with_retry(_op)
         except Exception as e:
             logger.error(f"Error setting inference result: {e}")
             return False
@@ -153,15 +217,15 @@ class RedisService:
         Returns:
             Inference result dictionary or None if not found/expired
         """
-        if not self.is_connected:
-            return None
-
-        try:
+        def _op():
             key = self._get_key(self.KEY_PREFIX_INFERENCE_RESULT, frame_hash)
             value = self.client.get(key)
             if value is None:
                 return None
             return json.loads(value)
+
+        try:
+            return self._execute_with_retry(_op)
         except Exception as e:
             logger.error(f"Error getting inference result: {e}")
             return None
@@ -179,15 +243,14 @@ class RedisService:
         Returns:
             True if successful, False otherwise
         """
-        if not self.is_connected:
-            return False
+        def _op():
+            key = self._get_key(self.KEY_PREFIX_OCR_RESULT, frame_hash)
+            ttl_val = ttl or self.default_ttl
+            value = json.dumps(result)
+            return self.client.setex(key, ttl_val, value)
 
         try:
-            key = self._get_key(self.KEY_PREFIX_OCR_RESULT, frame_hash)
-            ttl = ttl or self.default_ttl
-            value = json.dumps(result)
-            result = self.client.setex(key, ttl, value)
-            return bool(result)
+            return self._execute_with_retry(_op)
         except Exception as e:
             logger.error(f"Error setting OCR result: {e}")
             return False
@@ -202,15 +265,15 @@ class RedisService:
         Returns:
             OCR result dictionary or None if not found/expired
         """
-        if not self.is_connected:
-            return None
-
-        try:
+        def _op():
             key = self._get_key(self.KEY_PREFIX_OCR_RESULT, frame_hash)
             value = self.client.get(key)
             if value is None:
                 return None
             return json.loads(value)
+
+        try:
+            return self._execute_with_retry(_op)
         except Exception as e:
             logger.error(f"Error getting OCR result: {e}")
             return None
@@ -228,15 +291,14 @@ class RedisService:
         Returns:
             True if successful, False otherwise
         """
-        if not self.is_connected:
-            return False
+        def _op():
+            key = self._get_key(self.KEY_PREFIX_VLM_RESULT, frame_hash)
+            ttl_val = ttl or self.default_ttl
+            value = json.dumps(result)
+            return self.client.setex(key, ttl_val, value)
 
         try:
-            key = self._get_key(self.KEY_PREFIX_VLM_RESULT, frame_hash)
-            ttl = ttl or self.default_ttl
-            value = json.dumps(result)
-            result = self.client.setex(key, ttl, value)
-            return bool(result)
+            return self._execute_with_retry(_op)
         except Exception as e:
             logger.error(f"Error setting VLM result: {e}")
             return False
@@ -251,15 +313,15 @@ class RedisService:
         Returns:
             VLM result dictionary or None if not found/expired
         """
-        if not self.is_connected:
-            return None
-
-        try:
+        def _op():
             key = self._get_key(self.KEY_PREFIX_VLM_RESULT, frame_hash)
             value = self.client.get(key)
             if value is None:
                 return None
             return json.loads(value)
+
+        try:
+            return self._execute_with_retry(_op)
         except Exception as e:
             logger.error(f"Error getting VLM result: {e}")
             return None
@@ -277,15 +339,14 @@ class RedisService:
         Returns:
             True if successful, False otherwise
         """
-        if not self.is_connected:
-            return False
+        def _op():
+            key = self._get_key(self.KEY_PREFIX_SESSION_STATE, session_id)
+            ttl_val = ttl or self.default_ttl
+            value = json.dumps(state)
+            return self.client.setex(key, ttl_val, value)
 
         try:
-            key = self._get_key(self.KEY_PREFIX_SESSION_STATE, session_id)
-            ttl = ttl or self.default_ttl
-            value = json.dumps(state)
-            result = self.client.setex(key, ttl, value)
-            return bool(result)
+            return self._execute_with_retry(_op)
         except Exception as e:
             logger.error(f"Error setting session state: {e}")
             return False
@@ -300,15 +361,15 @@ class RedisService:
         Returns:
             Session state dictionary or None if not found/expired
         """
-        if not self.is_connected:
-            return None
-
-        try:
+        def _op():
             key = self._get_key(self.KEY_PREFIX_SESSION_STATE, session_id)
             value = self.client.get(key)
             if value is None:
                 return None
             return json.loads(value)
+
+        try:
+            return self._execute_with_retry(_op)
         except Exception as e:
             logger.error(f"Error getting session state: {e}")
             return None
@@ -323,12 +384,11 @@ class RedisService:
         Returns:
             True if successful, False otherwise
         """
-        if not self.is_connected:
-            return False
+        def _op():
+            return self.client.delete(key) > 0
 
         try:
-            result = self.client.delete(key)
-            return result > 0
+            return self._execute_with_retry(_op)
         except Exception as e:
             logger.error(f"Error deleting key: {e}")
             return False
@@ -340,13 +400,13 @@ class RedisService:
         Returns:
             True if successful, False otherwise
         """
-        if not self.is_connected:
-            return False
-
-        try:
+        def _op():
             self.client.flushdb()
             logger.warning("Redis database flushed")
             return True
+
+        try:
+            return self._execute_with_retry(_op)
         except Exception as e:
             logger.error(f"Error flushing Redis database: {e}")
             return False
@@ -358,12 +418,12 @@ class RedisService:
         Returns:
             Dictionary with Redis info or empty dict if not connected
         """
-        if not self.is_connected:
-            return {}
-
-        try:
+        def _op():
             info = self.client.info()
             return dict(info)
+
+        try:
+            return self._execute_with_retry(_op)
         except Exception as e:
             logger.error(f"Error getting Redis info: {e}")
             return {}
@@ -375,19 +435,20 @@ class RedisService:
         Returns:
             True if connected and responsive, False otherwise
         """
-        if not self.is_connected:
-            return False
+        def _op():
+            return self.client.ping()
 
         try:
-            return self.client.ping()
+            return self._execute_with_retry(_op)
         except Exception as e:
             logger.error(f"Error pinging Redis: {e}")
             self.is_connected = False
             return False
 
 
-# Singleton instance for reuse
+# Singleton instance for reuse with thread safety
 _redis_service = None
+_redis_service_lock = threading.Lock()
 
 
 def get_redis_service(host: str = 'localhost', port: int = 6379,
@@ -408,5 +469,7 @@ def get_redis_service(host: str = 'localhost', port: int = 6379,
     """
     global _redis_service
     if _redis_service is None:
-        _redis_service = RedisService(host, port, db, password, default_ttl)
+        with _redis_service_lock:
+            if _redis_service is None:  # Double-checked locking
+                _redis_service = RedisService(host, port, db, password, default_ttl)
     return _redis_service

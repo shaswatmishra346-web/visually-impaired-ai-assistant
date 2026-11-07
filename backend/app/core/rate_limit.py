@@ -125,7 +125,7 @@ class RateLimiter:
                 tokens -= cost
 
             # Save state
-            pipe.hmset(key, {"tokens": tokens, "last_refill": last_refill})
+            pipe.hset(key, mapping={"tokens": tokens, "last_refill": last_refill})
             pipe.expire(key, self.window_seconds * 2)
             pipe.execute()
 

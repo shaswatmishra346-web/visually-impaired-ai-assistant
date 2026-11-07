@@ -130,20 +130,17 @@ class ONNXObjectDetector:
         Returns:
             List of detection dictionaries with bbox, confidence, and class
         """
-        # For YOLOv8, output format is typically [batch, 84, 8400] where 84 = 4 (bbox) + 80 (classes)
-        # or [batch, 8400, 84] depending on model version
+        # Validate and detect model output format
+        self._validate_output_format(outputs)
 
         predictions = outputs[0]  # Assuming single output
 
-        # Handle different output formats
-        if len(predictions.shape) == 3:
-            if predictions.shape[1] == 84:  # [batch, 84, 8400]
-                predictions = np.transpose(predictions, (0, 2, 1))  # [batch, 8400, 84]
-            elif predictions.shape[2] == 84:  # [batch, 8400, 84]
-                pass  # Already in correct format
+        # Handle different output formats (YOLOv8, YOLOv5, etc.)
+        predictions = self._normalize_predictions(predictions)
 
         # Remove batch dimension
-        predictions = predictions[0]  # [8400, 84]
+        if len(predictions.shape) == 3:
+            predictions = predictions[0]  # [8400, 84]
 
         # Extract boxes, scores, and class probabilities
         boxes = predictions[:, :4]  # x, y, width, height (center format)
@@ -226,6 +223,82 @@ class ONNXObjectDetector:
 
         return detections
 
+    def _validate_output_format(self, outputs: list[np.ndarray]) -> None:
+        """
+        Validate model output format and detect version.
+
+        Args:
+            outputs: Raw model outputs from ONNX session
+
+        Raises:
+            ValueError: If output format is unexpected
+        """
+        if not outputs:
+            raise ValueError("Model returned no outputs")
+
+        predictions = outputs[0]
+        if len(predictions.shape) != 3:
+            raise ValueError(f"Unexpected output shape: {predictions.shape}. Expected 3D tensor [batch, ...]")
+
+        batch_size = predictions.shape[0]
+        if batch_size != 1:
+            logger.warning(f"Unexpected batch size: {batch_size}, expected 1")
+
+        # Log output shape for debugging
+        logger.debug(f"Model output shape: {predictions.shape}")
+
+    def _normalize_predictions(self, predictions: np.ndarray) -> np.ndarray:
+        """
+        Normalize predictions to standard format [batch, num_detections, 4 + num_classes].
+
+        Args:
+            predictions: Raw predictions from model output
+
+        Returns:
+            Normalized predictions in format [batch, num_detections, 4 + num_classes]
+        """
+        # Handle different output formats
+        if len(predictions.shape) != 3:
+            raise ValueError(f"Expected 3D predictions, got {len(predictions.shape)}D")
+
+        batch_size, dim1, dim2 = predictions.shape
+
+        # Common YOLO formats:
+        # Format A: [batch, 4+num_classes, num_detections] - e.g., [1, 84, 8400]
+        # Format B: [batch, num_detections, 4+num_classes] - e.g., [1, 8400, 84]
+
+        if dim1 == 84 and dim2 > dim1:  # [batch, 84, 8400] -> YOLOv8 default
+            # Transpose to [batch, num_detections, 84]
+            predictions = np.transpose(predictions, (0, 2, 1))
+            logger.debug("Detected YOLOv8 format [batch, 84, num_detections], transposed")
+        elif dim2 == 84 and dim1 > dim2:  # [batch, 8400, 84] - already correct
+            logger.debug("Detected YOLOv8 format [batch, num_detections, 84]")
+        elif dim1 == 85 and dim2 > dim1:  # [batch, 85, num_detections] - YOLOv5 with objectness
+            predictions = np.transpose(predictions, (0, 2, 1))
+            logger.debug("Detected YOLOv5 format [batch, 85, num_detections], transposed")
+        elif dim2 == 85 and dim1 > dim2:  # [batch, num_detections, 85]
+            logger.debug("Detected YOLOv5 format [batch, num_detections, 85]")
+        else:
+            # Try to infer format based on class count
+            num_classes = len(self.classes)
+            expected_channels = 4 + num_classes  # 4 bbox + num_classes
+            expected_channels_with_obj = 5 + num_classes  # 4 bbox + 1 objectness + num_classes
+
+            if dim1 == expected_channels:
+                predictions = np.transpose(predictions, (0, 2, 1))
+                logger.debug(f"Inferred format [batch, {expected_channels}, num_detections], transposed")
+            elif dim2 == expected_channels:
+                logger.debug(f"Inferred format [batch, num_detections, {expected_channels}]")
+            elif dim1 == expected_channels_with_obj:
+                predictions = np.transpose(predictions, (0, 2, 1))
+                logger.debug(f"Inferred format with objectness [batch, {expected_channels_with_obj}, num_detections], transposed")
+            elif dim2 == expected_channels_with_obj:
+                logger.debug(f"Inferred format with objectness [batch, num_detections, {expected_channels_with_obj}]")
+            else:
+                logger.warning(f"Unknown output format: {predictions.shape}, assuming [batch, num_detections, channels]")
+
+        return predictions
+
     def detect(self, image: np.ndarray) -> list[dict]:
         """
         Perform object detection on an image
@@ -295,7 +368,7 @@ def get_object_detector(model_path: str | None = None) -> ONNXObjectDetector:
     Get or create the singleton object detector instance
 
     Args:
-        model_path: Path to ONNX model (if None, uses default)
+        model_path: Path to ONNX model (if None, uses config default)
 
     Returns:
         ONNXObjectDetector instance
@@ -303,7 +376,8 @@ def get_object_detector(model_path: str | None = None) -> ONNXObjectDetector:
     global _detector_instance
     if _detector_instance is None:
         if model_path is None:
-            # Default model path - adjust as needed
-            model_path = "./app/models/yolov8n.onnx"
+            from ..core.config import get_settings
+            settings = get_settings()
+            model_path = settings.yolo_model_full_path
         _detector_instance = ONNXObjectDetector(model_path)
     return _detector_instance

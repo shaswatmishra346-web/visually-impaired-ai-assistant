@@ -5,6 +5,7 @@ Encapsulates model loading and inference for clean separation of concerns.
 """
 
 import logging
+import threading
 import time
 
 import cv2
@@ -169,8 +170,9 @@ class VLMService:
             logger.warning(f"VLM warm-up failed: {e}")
 
 
-# Singleton instance for reuse
+# Singleton instance for reuse with thread safety
 _vlm_service = None
+_vlm_service_lock = threading.Lock()
 
 
 def get_vlm_service(model_name: str = "Salesforce/blip-image-captioning-base",
@@ -187,5 +189,7 @@ def get_vlm_service(model_name: str = "Salesforce/blip-image-captioning-base",
     """
     global _vlm_service
     if _vlm_service is None:
-        _vlm_service = VLMService(model_name, max_new_tokens)
+        with _vlm_service_lock:
+            if _vlm_service is None:  # Double-checked locking
+                _vlm_service = VLMService(model_name, max_new_tokens)
     return _vlm_service

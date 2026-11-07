@@ -3,12 +3,13 @@ Authentication Module
 JWT-based authentication for WebSocket connections and API endpoints.
 """
 import secrets
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import redis
-from fastapi import HTTPException, Query, WebSocket, status
+from fastapi import Depends, HTTPException, Query, WebSocket, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from passlib.context import CryptContext
@@ -16,6 +17,9 @@ from passlib.context import CryptContext
 from .config import get_settings
 
 settings = get_settings()
+
+# Global token manager instance for lifespan shutdown
+token_manager: "TokenManager | None" = None
 
 # Password hashing for user passwords (bcrypt)
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -25,6 +29,13 @@ api_key_context = CryptContext(schemes=["sha256_crypt"], deprecated="auto")
 
 # Security scheme for HTTP endpoints
 security = HTTPBearer(auto_error=False)
+
+
+async def get_optional_credentials(
+    credentials: HTTPAuthorizationCredentials | None = Depends(security),  # noqa: B008
+) -> HTTPAuthorizationCredentials | None:
+    """Optional credentials dependency - returns None if not provided."""
+    return credentials
 
 
 def create_access_token(data: dict[str, Any], expires_delta: timedelta | None = None) -> str:
@@ -58,11 +69,9 @@ def verify_token(token: str) -> dict[str, Any] | None:
 
 
 def get_current_user_id(
-    credentials: HTTPAuthorizationCredentials | None = None,
+    credentials: HTTPAuthorizationCredentials | None = Depends(get_optional_credentials),
 ) -> str:
     """Extract user ID from access token (for HTTP endpoints)."""
-    if credentials is None:
-        credentials = security()
     if not credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -150,11 +159,42 @@ def verify_api_key(plain_key: str, hashed_key: str) -> bool:
 class TokenManager:
     """Manage token blacklisting for logout/revocation using Redis."""
 
+    # Cleanup interval in seconds (default: 5 minutes)
+    CLEANUP_INTERVAL = 300
+
     def __init__(self):
         self._redis_client = None
         self._init_redis()
         # Fallback in-memory store for when Redis is unavailable
         self._memory_blacklist: dict[str, float] = {}
+        self._cleanup_lock = threading.Lock()
+        self._cleanup_thread: threading.Thread | None = None
+        self._stop_cleanup = threading.Event()
+        self._start_cleanup_thread()
+
+    def _start_cleanup_thread(self):
+        """Start the background cleanup thread."""
+        self._cleanup_thread = threading.Thread(target=self._cleanup_worker, daemon=True)
+        self._cleanup_thread.start()
+        logger.debug("Token blacklist cleanup thread started")
+
+    def _cleanup_worker(self):
+        """Background worker that periodically cleans up expired tokens."""
+        while not self._stop_cleanup.is_set():
+            # Wait for the cleanup interval or until stop is requested
+            self._stop_cleanup.wait(timeout=self.CLEANUP_INTERVAL)
+            if not self._stop_cleanup.is_set():
+                self._cleanup_memory()
+
+    def stop_cleanup(self):
+        """Stop the cleanup thread (for testing/shutdown)."""
+        self._stop_cleanup.set()
+        if self._cleanup_thread and self._cleanup_thread.is_alive():
+            self._cleanup_thread.join(timeout=2.0)
+
+    def __del__(self):
+        """Ensure cleanup thread is stopped on garbage collection."""
+        self.stop_cleanup()
 
     def _init_redis(self):
         """Initialize Redis connection if available."""
@@ -196,14 +236,18 @@ class TokenManager:
 
         # Fallback to memory
         self._memory_blacklist[token] = expires_at
-        self._cleanup_memory()
+        # Don't call _cleanup_memory here - let the background thread handle it
 
     def is_blacklisted(self, token: str) -> bool:
         """Check if token is blacklisted."""
-        # Always check memory first (handles expired entries cleanup)
-        self._cleanup_memory()
-        if token in self._memory_blacklist:
-            return True
+        # Check memory store with lock to avoid race condition
+        with self._cleanup_lock:
+            if token in self._memory_blacklist:
+                # Check if this specific token is expired
+                if self._memory_blacklist[token] <= time.time():
+                    self._memory_blacklist.pop(token, None)
+                    return False
+                return True
 
         if self._redis_client:
             try:
@@ -217,7 +261,8 @@ class TokenManager:
     def _cleanup_memory(self):
         """Remove expired entries from memory store."""
         now = time.time()
-        self._memory_blacklist = {k: v for k, v in self._memory_blacklist.items() if v > now}
+        with self._cleanup_lock:
+            self._memory_blacklist = {k: v for k, v in self._memory_blacklist.items() if v > now}
 
 
 # Import logger after class definition to avoid circular import
@@ -225,4 +270,5 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# Create global token manager instance
 token_manager = TokenManager()

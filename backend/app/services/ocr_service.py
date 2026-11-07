@@ -5,6 +5,7 @@ Handles optical character recognition using EasyOCR with enhancements for accura
 
 import logging
 import re
+import threading
 import time
 from typing import Any
 
@@ -86,13 +87,24 @@ class OCRService:
                    f"postprocessing: {enable_postprocessing}")
 
     def _initialize_reader(self):
-        """Initialize the EasyOCR reader"""
+        """Initialize the EasyOCR reader with GPU fallback"""
         try:
             self.reader = easyocr.Reader(self.languages, gpu=self.gpu, verbose=False)
-            logger.info("EasyOCR reader initialized successfully")
+            logger.info(f"EasyOCR reader initialized successfully (GPU: {self.gpu})")
         except Exception as e:
-            logger.error(f"Failed to initialize EasyOCR reader: {e}")
-            raise
+            # Check if it's a CUDA/GPU related error and we're trying to use GPU
+            if self.gpu and ("cuda" in str(e).lower() or "gpu" in str(e).lower() or "cudnn" in str(e).lower()):
+                logger.warning(f"GPU initialization failed, falling back to CPU: {e}")
+                try:
+                    self.gpu = False
+                    self.reader = easyocr.Reader(self.languages, gpu=False, verbose=False)
+                    logger.info("EasyOCR reader initialized successfully (CPU fallback)")
+                except Exception as cpu_error:
+                    logger.error(f"Failed to initialize EasyOCR reader on CPU: {cpu_error}")
+                    raise
+            else:
+                logger.error(f"Failed to initialize EasyOCR reader: {e}")
+                raise
 
     def _convert_numpy(self, obj):
         """
@@ -323,8 +335,9 @@ class OCRService:
         logger.info(f"OCR postprocessing {'enabled' if enabled else 'disabled'}")
 
 
-# Singleton instance for reuse
+# Singleton instance for reuse with thread safety
 _ocr_service = None
+_ocr_service_lock = threading.Lock()
 
 
 def get_ocr_service(languages: list[str] | None = None,
@@ -345,7 +358,9 @@ def get_ocr_service(languages: list[str] | None = None,
     """
     global _ocr_service
     if _ocr_service is None:
-        if languages is None:
-            languages = ['en']
-        _ocr_service = OCRService(languages, gpu, confidence_threshold, enable_postprocessing)
+        with _ocr_service_lock:
+            if _ocr_service is None:  # Double-checked locking
+                if languages is None:
+                    languages = ['en']
+                _ocr_service = OCRService(languages, gpu, confidence_threshold, enable_postprocessing)
     return _ocr_service

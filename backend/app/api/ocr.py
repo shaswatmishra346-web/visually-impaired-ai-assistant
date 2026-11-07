@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from ..core.auth import get_current_user_id
 from ..core.config import get_settings
+from ..core.validation import validate_frame_size_base64, validate_frame_size_decoded
 from ..services.ocr_service import get_ocr_service
 
 logger = logging.getLogger(__name__)
@@ -22,10 +23,6 @@ router = APIRouter()
 
 # Initialize OCR service (singleton)
 ocr_service = get_ocr_service()
-
-# Load settings for frame size validation
-settings = get_settings()
-MAX_FRAME_SIZE = settings.max_frame_size_bytes
 
 class FrameRequest(BaseModel):
     frame: str  # base64 encoded JPEG image
@@ -51,33 +48,20 @@ def preprocess_image_for_service(img: np.ndarray) -> np.ndarray:
         # Convert from other formats if needed
         return np.array(img)
 
-def validate_frame_size(frame_b64: str) -> None:
-    """Validate frame size to prevent DoS attacks"""
-    if len(frame_b64) > MAX_FRAME_SIZE * 2:  # Base64 is ~33% larger
-        raise HTTPException(
-            status_code=413,
-            detail=f"Frame size exceeds maximum allowed ({MAX_FRAME_SIZE} bytes decoded). "
-                   f"Please reduce image quality or resolution."
-        )
-
 @router.post("/ocr", response_model=OCRResponse)
 async def perform_ocr(request: FrameRequest, user_id: str = Depends(get_current_user_id)):
     """
     Optical Character Recognition using EasyOCR via OCR service.
     """
-    # Validate frame size
-    validate_frame_size(request.frame)
+    # Validate frame size (base64)
+    validate_frame_size_base64(request.frame)
 
     try:
         # Decode base64 image
         img_data = base64.b64decode(request.frame)
 
         # Additional validation: check decoded size
-        if len(img_data) > MAX_FRAME_SIZE:
-            raise HTTPException(
-                status_code=413,
-                detail=f"Decoded frame size exceeds maximum allowed ({MAX_FRAME_SIZE} bytes)."
-            )
+        validate_frame_size_decoded(img_data)
 
         nparr = np.frombuffer(img_data, np.uint8)
         img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)

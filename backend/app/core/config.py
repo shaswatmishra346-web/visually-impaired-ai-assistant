@@ -59,10 +59,21 @@ class Settings(BaseSettings):
     redis_default_ttl: int = 300
 
     # Model Paths
-    yolo_model_path: str = "./app/models/yolov8n.onnx"
+    model_base_path: str = Field(default="./app/models")
+    yolo_model_path: str = "yolov8n.onnx"
     ocr_languages: list[str] = Field(default_factory=lambda: ["en"])
     ocr_gpu: bool = False
     vlm_model_name: str = "Salesforce/blip-image-captioning-base"
+
+    @property
+    def yolo_model_full_path(self) -> str:
+        """Get absolute path to YOLO model."""
+        import os
+        base = self.model_base_path
+        if not os.path.isabs(base):
+            # Resolve relative to this file's directory
+            base = os.path.join(os.path.dirname(__file__), "..", "..", base)
+        return os.path.normpath(os.path.join(base, self.yolo_model_path))
 
     # TTS
     tts_rate: int = 200
@@ -83,8 +94,8 @@ class Settings(BaseSettings):
 
     @validator("secret_key")
     def validate_secret_key(cls, v):
-        if (not v or len(v) < 32) and os.getenv("ENVIRONMENT") == "production":
-            raise ValueError("SECRET_KEY must be at least 32 characters in production")
+        if not v or len(v) < 32:
+            raise ValueError("SECRET_KEY must be at least 32 characters")
         return v
 
     @validator("allowed_origins")

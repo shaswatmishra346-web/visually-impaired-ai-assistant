@@ -5,7 +5,9 @@ import { TooltipProvider } from '@/components/ui/Tooltip'
 export default function App({ Component, pageProps }: AppProps) {
   return (
     <TooltipProvider>
-      <Component {...pageProps} />
+      <main className="font-sans antialiased">
+        <Component {...pageProps} />
+      </main>
     </TooltipProvider>
   )
 }

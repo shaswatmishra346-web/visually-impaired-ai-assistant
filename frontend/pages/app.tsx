@@ -50,6 +50,20 @@ export default function AssistiveApp() {
   const [highContrast, setHighContrast] = useState(false)
   const [lastDescription, setLastDescription] = useState('')
 
+  // Speak text using browser TTS
+  const speakText = useCallback((text: string) => {
+    if (!isClient) return
+    if ('speechSynthesis' in window && text) {
+      // Cancel any ongoing speech
+      window.speechSynthesis.cancel()
+      const utterance = new SpeechSynthesisUtterance(text)
+      utterance.rate = 1.1
+      utterance.volume = 1
+      utterance.pitch = 1
+      window.speechSynthesis.speak(utterance)
+    }
+  }, [isClient])
+
   // Initialize audio context
   useEffect(() => {
     setIsClient(true)
@@ -183,21 +197,7 @@ export default function AssistiveApp() {
     if (autoDescribe && sceneDescription && sceneDescription !== lastDescription) {
       speakText(sceneDescription)
     }
-  }, [sceneDescription, autoDescribe, lastDescription])
-
-  // Speak text using browser TTS
-  const speakText = useCallback((text: string) => {
-    if (!isClient) return
-    if ('speechSynthesis' in window && text) {
-      // Cancel any ongoing speech
-      window.speechSynthesis.cancel()
-      const utterance = new SpeechSynthesisUtterance(text)
-      utterance.rate = 1.1
-      utterance.volume = 1
-      utterance.pitch = 1
-      window.speechSynthesis.speak(utterance)
-    }
-  }, [isClient])
+  }, [sceneDescription, autoDescribe, lastDescription, speakText])
 
   // Handle emergency alerts (close objects)
   useEffect(() => {

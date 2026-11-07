@@ -3,10 +3,13 @@ WebSocket Endpoint for Real-time Assistive AI Processing
 Handles real-time video frame processing with object detection, OCR, and scene description
 """
 
+import asyncio
 import base64
 import hashlib
 import json
 import logging
+import time
+from typing import Optional
 
 import cv2
 import numpy as np
@@ -19,10 +22,12 @@ from fastapi import (
     WebSocketDisconnect,
     status,
 )
+from pydantic import BaseModel, Field, field_validator
 
 from ..core.auth import token_manager, verify_token
 from ..core.config import get_settings
 from ..core.geometry import format_detection
+from ..core.validation import get_max_frame_size_base64, validate_base64_encoding
 from ..services.object_detection_service import get_object_detection_service
 from ..services.ocr_service import get_ocr_service
 from ..services.vlm_service import get_vlm_service
@@ -33,15 +38,39 @@ logger = logging.getLogger(__name__)
 
 # Load settings for frame size validation
 settings = get_settings()
-MAX_FRAME_SIZE = settings.max_frame_size_bytes
+MAX_FRAME_SIZE_BASE64 = get_max_frame_size_base64()
+
+# WebSocket heartbeat settings
+WS_HEARTBEAT_INTERVAL = settings.ws_heartbeat_interval  # seconds
+WS_HEARTBEAT_TIMEOUT = WS_HEARTBEAT_INTERVAL * 3  # 3x interval for timeout
+
+
+class FrameMessage(BaseModel):
+    """WebSocket frame message with validation."""
+    frame: str = Field(..., description="Base64 encoded JPEG image")
+    timestamp: Optional[float] = Field(None, description="Optional client timestamp")
+    client_id: Optional[str] = Field(None, description="Optional client identifier")
+
+    @field_validator("frame")
+    @classmethod
+    def validate_frame(cls, v: str) -> str:
+        if not v:
+            raise ValueError("Frame data cannot be empty")
+        # Basic base64 validation
+        validate_base64_encoding(v)
+        # Check size
+        if len(v) > MAX_FRAME_SIZE_BASE64:
+            max_kb = settings.max_frame_size_bytes // 1024
+            raise ValueError(f"Frame size exceeds maximum allowed ({max_kb}KB decoded)")
+        return v
 
 
 class ConnectionManager:
     def __init__(self):
         self.active_connections: list[WebSocket] = []
 
-    async def connect(self, websocket: WebSocket):
-        await websocket.accept()
+    async def connect(self, websocket: WebSocket, max_msg_size: int | None = None):
+        await websocket.accept(max_msg_size=max_msg_size)
         self.active_connections.append(websocket)
         logger.info(f"WebSocket connected. Total connections: {len(self.active_connections)}")
 
@@ -66,12 +95,12 @@ manager = ConnectionManager()
 
 def compute_frame_hash(frame_b64: str) -> str:
     """Compute SHA256 hash of frame for deduplication"""
-    return hashlib.sha256(frame_b64.encode()).hexdigest()[:16]
+    return hashlib.sha256(frame_b64.encode()).hexdigest()
 
 
 def validate_frame_size(frame_b64: str) -> bool:
     """Validate frame size to prevent DoS attacks. Returns True if valid, False otherwise."""
-    return len(frame_b64) <= MAX_FRAME_SIZE * 2  # Base64 is ~33% larger
+    return len(frame_b64) <= MAX_FRAME_SIZE_BASE64
 
 
 # Simple test WebSocket endpoint without auth
@@ -118,7 +147,9 @@ async def websocket_endpoint(
     client_id: str,
     user_id: str = Depends(get_optional_ws_user_id)
 ):
-    await manager.connect(websocket)
+    # Set max message size to prevent OOM from oversized frames
+    max_msg_size = settings.ws_max_message_size
+    await manager.connect(websocket, max_msg_size=max_msg_size)
     logger.info(f"WebSocket connected for user: {user_id}")
 
     # Initialize services
@@ -129,26 +160,67 @@ async def websocket_endpoint(
     # Frame deduplication
     last_frame_hash: str | None = None
 
+    # Heartbeat tracking
+    last_pong_time = time.time()
+    heartbeat_task: asyncio.Task | None = None
+
+    async def heartbeat_sender():
+        """Send periodic ping messages to keep connection alive."""
+        nonlocal last_pong_time
+        try:
+            while True:
+                await asyncio.sleep(WS_HEARTBEAT_INTERVAL)
+                try:
+                    await websocket.send_text(json.dumps({"type": "ping", "timestamp": time.time()}))
+                except Exception as e:
+                    logger.debug(f"Heartbeat send failed: {e}")
+                    break
+        except asyncio.CancelledError:
+            pass
+
+    async def handle_pong(message: dict):
+        """Handle pong response from client."""
+        nonlocal last_pong_time
+        if message.get("type") == "pong":
+            last_pong_time = time.time()
+
+    # Start heartbeat task
+    heartbeat_task = asyncio.create_task(heartbeat_sender())
+
     try:
         while True:
-            # Expect to receive JSON with a base64-encoded frame
-            data = await websocket.receive_text()
+            # Check for stale connection (no pong received within timeout)
+            if time.time() - last_pong_time > WS_HEARTBEAT_TIMEOUT:
+                logger.warning(f"WebSocket connection stale (no pong for {WS_HEARTBEAT_TIMEOUT}s), closing")
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Heartbeat timeout")
+                break
+
+            # Expect to receive JSON with a base64-encoded frame or pong
+            try:
+                data = await asyncio.wait_for(websocket.receive_text(), timeout=1.0)
+            except asyncio.TimeoutError:
+                # No message received, continue loop to check heartbeat
+                continue
+            except WebSocketDisconnect:
+                break
 
             try:
                 message = json.loads(data)
-                frame_b64 = message.get("frame")
-                if not frame_b64:
-                    await websocket.send_text(json.dumps({"error": "Missing frame"}))
-                    continue
             except json.JSONDecodeError:
                 await websocket.send_text(json.dumps({"error": "Invalid JSON"}))
                 continue
 
-            # Validate frame size
-            if not validate_frame_size(frame_b64):
-                await websocket.send_text(json.dumps({
-                    "error": f"Frame size exceeds maximum allowed ({MAX_FRAME_SIZE} bytes decoded)"
-                }))
+            # Handle pong messages
+            if isinstance(message, dict) and message.get("type") == "pong":
+                await handle_pong(message)
+                continue
+
+            # Handle frame messages
+            try:
+                frame_message = FrameMessage(**message)
+                frame_b64 = frame_message.frame
+            except ValueError as e:
+                await websocket.send_text(json.dumps({"error": str(e)}))
                 continue
 
             # Frame deduplication - skip if identical to last frame
@@ -163,9 +235,10 @@ async def websocket_endpoint(
                 img_data = base64.b64decode(frame_b64)
 
                 # Additional validation: check decoded size
-                if len(img_data) > MAX_FRAME_SIZE:
+                max_frame_size = settings.max_frame_size_bytes
+                if len(img_data) > max_frame_size:
                     await websocket.send_text(json.dumps({
-                        "error": f"Decoded frame size exceeds maximum allowed ({MAX_FRAME_SIZE} bytes)"
+                        "error": f"Decoded frame size exceeds maximum allowed ({max_frame_size} bytes)"
                     }))
                     continue
 
@@ -220,7 +293,15 @@ async def websocket_endpoint(
             await websocket.send_text(json.dumps(result))
 
     except WebSocketDisconnect:
-        manager.disconnect(websocket)
+        pass
     except Exception as e:
         logger.error(f"WebSocket error: {e}")
+    finally:
+        # Cleanup
+        if heartbeat_task and not heartbeat_task.done():
+            heartbeat_task.cancel()
+            try:
+                await asyncio.wait_for(heartbeat_task, timeout=1.0)
+            except (asyncio.CancelledError, asyncio.TimeoutError):
+                pass
         manager.disconnect(websocket)

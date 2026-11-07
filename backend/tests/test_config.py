@@ -55,7 +55,9 @@ class TestSettings:
         """Test model path defaults."""
         settings = Settings()
 
-        assert settings.yolo_model_path == "./app/models/yolov8n.onnx"
+        assert settings.model_base_path == "./app/models"
+        assert settings.yolo_model_path == "yolov8n.onnx"
+        assert settings.yolo_model_full_path.endswith("yolov8n.onnx")
         assert settings.ocr_languages == ["en"]
         assert settings.ocr_gpu is False
         assert settings.vlm_model_name == "Salesforce/blip-image-captioning-base"
@@ -90,10 +92,11 @@ class TestSettingsValidation:
             Settings(secret_key="short")
 
     def test_secret_key_validator_development(self):
-        """Test secret key validation allows short key in development."""
-        with patch.dict(os.environ, {"ENVIRONMENT": "development"}):
-            settings = Settings(secret_key="short")
-            assert settings.secret_key == "short"
+        """Test secret key validation enforces minimum length in all environments."""
+        with patch.dict(os.environ, {"ENVIRONMENT": "development"}), pytest.raises(
+            ValueError, match="SECRET_KEY must be at least 32 characters"
+        ):
+            Settings(secret_key="short")
 
     def test_allowed_origins_validator_production(self):
         """Test CORS origins validation in production."""

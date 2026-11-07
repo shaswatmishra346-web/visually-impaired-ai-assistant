@@ -42,6 +42,7 @@ class TTSService:
         self.speech_thread = None
         self.stop_event = threading.Event()
         self.interrupt_event = threading.Event()
+        self._utterance_complete = threading.Event()  # Event to signal utterance completion
 
         # Initialize the TTS engine
         self._initialize_engine()
@@ -95,18 +96,21 @@ class TTSService:
     def _on_start(self, name):
         """Callback when utterance starts"""
         self.is_speaking = True
+        self._utterance_complete.clear()
         logger.debug(f"TTS started: {name}")
 
     def _on_end(self, name, completed):
         """Callback when utterance ends"""
         self.is_speaking = False
         self.current_utterance = None
+        self._utterance_complete.set()
         logger.debug(f"TTS finished: {name} (completed: {completed})")
 
     def _on_error(self, name, exception):
         """Callback on TTS error"""
         self.is_speaking = False
         self.current_utterance = None
+        self._utterance_complete.set()
         logger.error(f"TTS error: {exception}")
 
     def _speech_worker(self):
@@ -149,6 +153,9 @@ class TTSService:
                 self.engine.stop()
                 self.is_speaking = False
                 self.current_utterance = None
+                self._utterance_complete.set()
+                self.is_speaking = False
+                self.current_utterance = None
             except Exception as e:
                 logger.error(f"Error interrupting speech: {e}")
 
@@ -182,12 +189,14 @@ class TTSService:
 
     def _wait_for_utterance(self, interruptible: bool):
         """
-        Wait for current utterance to complete, checking for interrupts
+        Wait for current utterance to complete, checking for interrupts.
+        Uses event-based waiting instead of busy-waiting to avoid blocking the thread.
 
         Args:
             interruptible: Whether this utterance can be interrupted
         """
         while self.is_speaking and not self.stop_event.is_set():
+            # Process engine events
             if self.engine:
                 self.engine.iterate()
 
@@ -205,7 +214,13 @@ class TTSService:
                 except Exception as e:
                     logger.debug("Error checking queue for emergency: %s", e)
 
-            time.sleep(0.01)  # Small sleep to prevent busy waiting
+            # Wait for utterance completion event with timeout (non-blocking wait)
+            # This allows checking for interrupts while not busy-waiting
+            if not self._utterance_complete.wait(timeout=0.1):
+                # Timeout expired, continue loop to check for interrupts
+                continue
+            # Event was set, utterance completed
+            break
 
     def speak(self, text: str, priority: int | None = None, block: bool = False, interruptible: bool = True):
         """
@@ -326,8 +341,9 @@ class TTSService:
         logger.info("TTS queue cleared")
 
 
-# Singleton instance for reuse
+# Singleton instance for reuse with thread safety
 _tts_service = None
+_tts_service_lock = threading.Lock()
 
 
 def get_tts_service(rate: int = 200, volume: float = 0.9) -> TTSService:
@@ -343,5 +359,7 @@ def get_tts_service(rate: int = 200, volume: float = 0.9) -> TTSService:
     """
     global _tts_service
     if _tts_service is None:
-        _tts_service = TTSService(rate, volume)
+        with _tts_service_lock:
+            if _tts_service is None:  # Double-checked locking
+                _tts_service = TTSService(rate, volume)
     return _tts_service

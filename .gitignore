@@ -50,6 +50,29 @@ venv/
 env/
 ENV/
 .venv/
+.pytest_cache/
+.pytest_cache/
+*.pyc
+*.pyo
+*.pyd
+*.cover
+*.coverage
+*.coveragerc
+.coverage
+htmlcov/
+.tox/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+
+# Backend specific
+backend/__pycache__/
+backend/**/__pycache__/
+backend/.pytest_cache/
+backend/server.log
+backend/=*.0.0,
+backend/app/models/*.pt
+backend/app/models/*.onnx
 
 # Docker
 .docker/
@@ -72,3 +95,16 @@ test_note.txt
 
 # Docker compose override
 docker-compose.override.yml
+
+# Frontend specific
+frontend/.next/
+frontend/out/
+frontend/node_modules/
+frontend/.eslintrc.json.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

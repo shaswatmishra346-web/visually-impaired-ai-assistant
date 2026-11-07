@@ -13,23 +13,24 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .api import inference, ocr, tts, vlm, websocket
+from .core.auth import token_manager
 from .core.config import get_settings
 from .core.rate_limit import RateLimitMiddleware
+from .core.request_id import RequestIDMiddleware
+from .core.structured_logging import setup_structured_logging
+from .core.validation import get_max_frame_size_base64
 from .services.object_detection_service import get_object_detection_service
 from .services.vlm_service import get_vlm_service
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-)
-logger = logging.getLogger(__name__)
-
-# Load settings
+# Load settings first (needed for logging config)
 settings = get_settings()
 
-# Maximum frame size in bytes from config (default 500KB)
-MAX_FRAME_SIZE = settings.max_frame_size_bytes // 10  # Base64 is ~33% larger, use 1/10 for safety
+# Configure structured logging
+setup_structured_logging(
+    level=settings.log_level,
+    json_format=settings.log_format == "json"
+)
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -81,6 +82,14 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error(f"Error stopping TTS service: {e}")
 
+    # Stop token manager cleanup thread
+    try:
+        if token_manager:
+            token_manager.stop_cleanup()
+            logger.info("Token manager cleanup thread stopped")
+    except Exception as e:
+        logger.error(f"Error stopping token manager: {e}")
+
     logger.info("Assistive AI Platform shut down complete")
 
 
@@ -91,10 +100,13 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+# Request ID middleware (must be FIRST to wrap all other middleware)
+app.add_middleware(RequestIDMiddleware)
+logger.info("Request ID middleware enabled")
+
 # CORS middleware for frontend communication
-# TEMPORARILY DISABLED for WebSocket testing
-# Uncomment below and comment out the disabled section above to re-enable
-"""
+from fastapi.middleware.cors import CORSMiddleware
+
 # For WebSocket support, we need to allow the upgrade request (GET with Upgrade headers)
 cors_allowed_methods = settings.allowed_methods + ["OPTIONS", "HEAD"]
 # Allow all origins for development (credentials must be False if using "*")
@@ -115,7 +127,6 @@ else:
         allow_methods=cors_allowed_methods,
         allow_headers=settings.allowed_headers + ["Upgrade", "Connection", "Sec-WebSocket-Key", "Sec-WebSocket-Version"],
     )
-"""
 
 # Rate limiting middleware (if enabled)
 if settings.rate_limit_enabled:
@@ -133,13 +144,17 @@ async def request_entity_too_large_handler(request: Request, exc):
     )
 
 
+# Frame-accepting endpoints that need size validation
+FRAME_ENDPOINTS = {"/api/detect", "/api/ocr", "/api/describe", "/api/speak"}
+
+
 @app.middleware("http")
 async def validate_frame_size(request: Request, call_next):
     """Middleware to validate frame size in requests"""
     # Check content length for frame endpoints
-    if request.url.path in ["/api/detect", "/api/ocr", "/api/describe"]:
+    if request.url.path in FRAME_ENDPOINTS:
         content_length = request.headers.get("content-length")
-        max_allowed = settings.max_frame_size_bytes * 2  # Base64 is ~33% larger
+        max_allowed = get_max_frame_size_base64()
         if content_length and int(content_length) > max_allowed:
             max_kb = settings.max_frame_size_bytes // 1024
             return JSONResponse(
@@ -151,7 +166,134 @@ async def validate_frame_size(request: Request, call_next):
 
 @app.get("/health")
 async def health_check():
-    return {"status": "ok", "service": "Assistive AI Platform"}
+    """Comprehensive health check for all services"""
+    from .services.object_detection_service import get_object_detection_service
+    from .services.ocr_service import get_ocr_service
+    from .services.vlm_service import get_vlm_service
+    from .services.tts_service import get_tts_service
+    from .services.redis_service import get_redis_service
+    import os
+
+    health_status = {
+        "status": "ok",
+        "service": "Assistive AI Platform",
+        "version": "1.0.0",
+        "checks": {}
+    }
+
+    overall_healthy = True
+
+    # Check Object Detection Service
+    try:
+        detection_service = get_object_detection_service()
+        detector = detection_service.detector
+        model_loaded = detector.session is not None
+        model_path = detector.model_path
+        model_exists = os.path.exists(model_path) if model_path else False
+
+        health_status["checks"]["object_detection"] = {
+            "status": "healthy" if model_loaded and model_exists else "unhealthy",
+            "model_loaded": model_loaded,
+            "model_path": model_path,
+            "model_file_exists": model_exists,
+            "performance_ok": detection_service.is_performance_acceptable()
+        }
+        if not (model_loaded and model_exists):
+            overall_healthy = False
+    except Exception as e:
+        health_status["checks"]["object_detection"] = {
+            "status": "unhealthy",
+            "error": str(e)
+        }
+        overall_healthy = False
+
+    # Check OCR Service
+    try:
+        ocr_service = get_ocr_service()
+        reader_loaded = ocr_service.reader is not None
+
+        health_status["checks"]["ocr"] = {
+            "status": "healthy" if reader_loaded else "unhealthy",
+            "reader_loaded": reader_loaded,
+            "languages": ocr_service.languages,
+            "gpu_enabled": ocr_service.gpu
+        }
+        if not reader_loaded:
+            overall_healthy = False
+    except Exception as e:
+        health_status["checks"]["ocr"] = {
+            "status": "unhealthy",
+            "error": str(e)
+        }
+        overall_healthy = False
+
+    # Check VLM Service
+    try:
+        vlm_service = get_vlm_service()
+        model_loaded = vlm_service._model_loaded
+        device = vlm_service._device
+
+        health_status["checks"]["vlm"] = {
+            "status": "healthy" if model_loaded else "unhealthy",
+            "model_loaded": model_loaded,
+            "model_name": vlm_service.model_name,
+            "device": device
+        }
+        if not model_loaded:
+            overall_healthy = False
+    except Exception as e:
+        health_status["checks"]["vlm"] = {
+            "status": "unhealthy",
+            "error": str(e)
+        }
+        overall_healthy = False
+
+    # Check TTS Service
+    try:
+        tts_service = get_tts_service()
+        engine_available = tts_service.engine is not None
+
+        health_status["checks"]["tts"] = {
+            "status": "healthy" if engine_available else "unhealthy",
+            "engine_available": engine_available,
+            "is_speaking": tts_service.is_speaking,
+            "queue_size": tts_service.get_queue_size()
+        }
+        if not engine_available:
+            overall_healthy = False
+    except Exception as e:
+        health_status["checks"]["tts"] = {
+            "status": "unhealthy",
+            "error": str(e)
+        }
+        overall_healthy = False
+
+    # Check Redis Connection
+    try:
+        redis_service = get_redis_service()
+        redis_healthy = redis_service.is_connected
+        if redis_healthy:
+            redis_healthy = redis_service.ping()
+
+        health_status["checks"]["redis"] = {
+            "status": "healthy" if redis_healthy else "unhealthy",
+            "connected": redis_service.is_connected,
+            "ping_ok": redis_healthy if redis_service.is_connected else False
+        }
+        if not redis_healthy:
+            # Redis is optional, don't mark overall as unhealthy
+            health_status["checks"]["redis"]["note"] = "Redis is optional for core functionality"
+    except Exception as e:
+        health_status["checks"]["redis"] = {
+            "status": "unhealthy",
+            "error": str(e),
+            "note": "Redis is optional for core functionality"
+        }
+
+    # Set overall status
+    health_status["status"] = "healthy" if overall_healthy else "degraded"
+
+    return health_status
 
 
 @app.get("/")

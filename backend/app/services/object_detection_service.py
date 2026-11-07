@@ -4,6 +4,7 @@ Handles real-time object detection using ONNX models
 """
 
 import logging
+import threading
 import time
 
 import numpy as np
@@ -126,8 +127,9 @@ class ObjectDetectionService:
                 stats['fps'] >= self.target_fps)
 
 
-# Singleton instance for reuse
+# Singleton instance for reuse with thread safety
 _detection_service = None
+_detection_service_lock = threading.Lock()
 
 
 def get_object_detection_service(model_path: str | None = None) -> ObjectDetectionService:
@@ -142,5 +144,7 @@ def get_object_detection_service(model_path: str | None = None) -> ObjectDetecti
     """
     global _detection_service
     if _detection_service is None:
-        _detection_service = ObjectDetectionService(model_path)
+        with _detection_service_lock:
+            if _detection_service is None:  # Double-checked locking
+                _detection_service = ObjectDetectionService(model_path)
     return _detection_service
