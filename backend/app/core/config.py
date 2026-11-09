@@ -64,6 +64,7 @@ class Settings(BaseSettings):
     ocr_languages: list[str] = Field(default_factory=lambda: ["en"])
     ocr_gpu: bool = False
     vlm_model_name: str = "Salesforce/blip-image-captioning-base"
+    vlm_local_model_path: str | None = None  # Optional local path for offline use
 
     @property
     def yolo_model_full_path(self) -> str:
@@ -102,6 +103,15 @@ class Settings(BaseSettings):
     def validate_origins(cls, v):
         if "*" in v and os.getenv("ENVIRONMENT") == "production":
             raise ValueError("Wildcard CORS origin not allowed in production")
+        return v
+
+    @validator("secret_key")
+    def validate_secret_key(cls, v):
+        if not v or len(v) < 32:
+            raise ValueError("SECRET_KEY must be at least 32 characters. Generate one with: openssl rand -hex 32")
+        # Warn if using a default/weak key in production
+        if os.getenv("ENVIRONMENT") == "production" and v in ("changeme", "secret", "default", "test"):
+            raise ValueError("SECRET_KEY appears to be a default/weak value. Use a strong random key in production.")
         return v
 
 

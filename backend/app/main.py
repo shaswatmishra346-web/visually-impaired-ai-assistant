@@ -100,7 +100,12 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Request ID middleware (must be FIRST to wrap all other middleware)
+# Rate limiting middleware (if enabled) - MUST BE FIRST to reject early
+if settings.rate_limit_enabled:
+    app.add_middleware(RateLimitMiddleware)
+    logger.info("Rate limiting enabled")
+
+# Request ID middleware - added early to track all requests
 app.add_middleware(RequestIDMiddleware)
 logger.info("Request ID middleware enabled")
 
@@ -127,11 +132,6 @@ else:
         allow_methods=cors_allowed_methods,
         allow_headers=settings.allowed_headers + ["Upgrade", "Connection", "Sec-WebSocket-Key", "Sec-WebSocket-Version"],
     )
-
-# Rate limiting middleware (if enabled)
-if settings.rate_limit_enabled:
-    app.add_middleware(RateLimitMiddleware)
-    logger.info("Rate limiting enabled")
 
 
 # Global exception handler for validation errors

@@ -30,8 +30,11 @@ class FrameRequest(BaseModel):
 
 class SceneDescription(BaseModel):
     description: str
-    confidence: float | None = None  # Model confidence score (BLIP doesn't provide actual confidence)
-    confidence_note: str | None = None  # Explanation of confidence heuristic
+    quality_score: float  # 0-1 quality assessment (not model confidence)
+    source: str  # "blip", "template", "static"
+    fallback: bool  # True if fallback method used
+    generation_time_ms: float
+    quality_issues: list[str] = []
 
 
 class VLMResponse(BaseModel):
@@ -42,10 +45,8 @@ class VLMResponse(BaseModel):
 async def describe_scene(request: FrameRequest, user_id: str = Depends(get_current_user_id)):
     """
     Generate scene description using Vision-Language Model (BLIP) via VLMService
+    Returns quality-assessed description with fallback chain: BLIP -> Template -> Static
     """
-    # Validate frame size
-    validate_frame_size(request.frame)
-
     try:
         # Validate frame size (base64)
         validate_frame_size_base64(request.frame)
@@ -66,36 +67,36 @@ async def describe_scene(request: FrameRequest, user_id: str = Depends(get_curre
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Could not process image: {e}")
 
-        # Generate description using VLM service
-        import time
-        start_time = time.time()
-        description = vlm_service.describe_scene(img)
-        generation_time = time.time() - start_time
+        # Generate description using VLM service (includes quality checks and fallbacks)
+        result = vlm_service.describe_scene(img)
 
-        # Note: BLIP doesn't provide actual confidence scores.
-        # The following is a heuristic only and should not be treated as a true probability.
-        base_confidence = 0.7
-        time_bonus = min(0.2, 0.1 * (2.0 / max(generation_time, 0.1)))  # Faster = higher confidence
-        length_bonus = min(0.1, len(description) / 200.0)  # Reasonable length = higher confidence
-        heuristic_confidence = min(0.95, base_confidence + time_bonus + length_bonus)
-
-        logger.info(f"VLM scene description generated in {generation_time:.2f}s: '{description[:50]}...' (heuristic confidence: {heuristic_confidence:.2f})")
+        logger.info(
+            f"VLM scene description generated in {result.get('generation_time_ms', 0):.2f}ms: "
+            f"'{result.get('description', '')[:50]}...' "
+            f"(source: {result.get('source', 'unknown')}, quality: {result.get('quality_score', 0):.2f}, "
+            f"fallback: {result.get('fallback', False)}, issues: {result.get('quality_issues', [])})"
+        )
 
         return VLMResponse(description=SceneDescription(
-            description=description,
-            confidence=heuristic_confidence,
-            confidence_note="Heuristic estimate based on generation time and description length. BLIP does not provide true confidence scores."
+            description=result.get("description", "Scene description unavailable"),
+            quality_score=result.get("quality_score", 0.0),
+            source=result.get("source", "unknown"),
+            fallback=result.get("fallback", False),
+            generation_time_ms=result.get("generation_time_ms", 0.0),
+            quality_issues=result.get("quality_issues", [])
         ))
 
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Error in VLM scene description: {e}")
-        # Fallback to a basic description if VLM fails
         return VLMResponse(description=SceneDescription(
-            description="Scene description temporarily unavailable - please ensure device is connected and try again",
-            confidence=None,
-            confidence_note="Service error - no description generated"
+            description="Scene description temporarily unavailable",
+            quality_score=0.0,
+            source="error",
+            fallback=True,
+            generation_time_ms=0.0,
+            quality_issues=["service_error"]
         ))
 
 
