@@ -1,9 +1,10 @@
 """
 Unit tests for VLM Service with quality gates and fallback chain.
 """
-import pytest
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import Mock, patch
+
 import numpy as np
+import pytest
 
 
 class TestVLMService:
@@ -201,7 +202,7 @@ class TestVLMAPIEndpoint:
 
     def test_vlm_response_model(self):
         """Test VLMResponse Pydantic model."""
-        from app.api.vlm import VLMResponse, SceneDescription
+        from app.api.vlm import SceneDescription, VLMResponse
 
         response = VLMResponse(description=SceneDescription(
             description="Test",

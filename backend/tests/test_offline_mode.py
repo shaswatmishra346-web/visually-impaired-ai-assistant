@@ -1,10 +1,11 @@
 """
 Unit tests for Offline Mode functionality.
 """
-import pytest
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import patch
+
 import numpy as np
-import time
+import pytest
+from app.api.websocket import EmergencyState, run_local_emergency_check
 
 
 class TestOfflineModeDetection:
@@ -24,7 +25,6 @@ class TestOfflineModeDetection:
             else:
                 consecutive_failures = 0
 
-            was_offline = offline_mode
             if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
                 offline_mode = True
             elif consecutive_failures == 0:
@@ -70,7 +70,6 @@ class TestOfflineModeDetection:
         else:
             consecutive_failures = 0
 
-        was_offline = offline_mode
         if consecutive_failures >= 3:
             offline_mode = True
         elif consecutive_failures == 0:
@@ -86,8 +85,6 @@ class TestLocalEmergencyDetection:
     @patch('app.api.websocket.check_emergency_conditions')
     def test_local_emergency_uses_same_logic(self, mock_check):
         """Test local emergency check uses same logic as online."""
-        from app.api.websocket import run_local_emergency_check, EmergencyState
-
         mock_check.return_value = [{"type": "proximity", "label": "person", "message": "Warning"}]
 
         img = np.zeros((480, 640, 3), dtype=np.uint8)
@@ -101,8 +98,6 @@ class TestLocalEmergencyDetection:
 
     def test_local_emergency_works_without_backend(self):
         """Test that local emergency detection doesn't require backend services."""
-        from app.api.websocket import run_local_emergency_check, EmergencyState
-
         # This should work even if all backend services are mocked as failing
         with patch('app.api.websocket.check_emergency_conditions') as mock_check:
             mock_check.return_value = []

@@ -7,7 +7,8 @@ import json
 import logging
 import threading
 import time
-from typing import Any, Callable, TypeVar
+from collections.abc import Callable
+from typing import Any, TypeVar
 
 import redis
 from redis.connection import ConnectionPool
@@ -117,9 +118,8 @@ class RedisService:
 
         for attempt in range(self.max_retries + 1):
             try:
-                if not self.is_connected or self.client is None:
-                    if not self._reconnect():
-                        raise redis.ConnectionError("Unable to establish Redis connection")
+                if (not self.is_connected or self.client is None) and not self._reconnect():
+                    raise redis.ConnectionError("Unable to establish Redis connection")
 
                 return operation()
 

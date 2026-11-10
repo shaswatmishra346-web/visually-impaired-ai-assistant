@@ -7,9 +7,7 @@ Falls back to stdlib JSON if python-json-logger is not available.
 import json
 import logging
 import sys
-from datetime import datetime
-from typing import Any, Optional
-
+from datetime import UTC, datetime
 
 # Try to import python-json-logger, fallback to stdlib
 try:
@@ -25,7 +23,7 @@ class StdlibJsonFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         log_record = {
-            "timestamp": datetime.utcnow().isoformat() + "Z",
+            "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
             "level": record.levelname,
             "logger": record.name,
             "message": record.getMessage(),
@@ -57,7 +55,7 @@ class CustomJsonFormatter(jsonlogger.JsonFormatter if HAS_JSON_LOGGER else Stdli
     def add_fields(self, log_record: dict, record: logging.LogRecord, message_dict: dict) -> None:
         # Add fields BEFORE super().add_fields() so rename_fields can find them
         # Add timestamp
-        log_record["timestamp"] = datetime.utcnow().isoformat() + "Z"
+        log_record["timestamp"] = datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
         # Add level (will be renamed to "severity" by rename_fields)
         log_record["level"] = record.levelname

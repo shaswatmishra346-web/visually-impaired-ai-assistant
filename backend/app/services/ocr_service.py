@@ -656,33 +656,6 @@ class OCRService:
             logger.error(f"Error during OCR processing: {e}")
             return []
 
-    def get_performance_stats(self) -> dict[str, Any]:
-        """
-        Get current performance statistics
-
-        Returns:
-            Dictionary with performance metrics
-        """
-        if not self.processing_times:
-            return {
-                'avg_processing_time_ms': 0,
-                'texts_processed': 0,
-                'total_processing_time_ms': sum(self.processing_times) if self.processing_times else 0,
-                'correction_rate': 0.0
-            }
-
-        avg_time = sum(self.processing_times) / len(self.processing_times)
-        correction_count = sum(1 for r in self.last_results if r.get('was_corrected', False))
-        correction_rate = correction_count / max(len(self.last_results), 1)
-
-        return {
-            'avg_processing_time_ms': avg_time,
-            'texts_processed': self.text_count,
-            'total_processing_time_ms': sum(self.processing_times),
-            'correction_rate': correction_rate,
-            'last_results': self.last_results[:5] if self.last_results else []  # Keep last few for debugging
-        }
-
     def update_confidence_threshold(self, threshold: float):
         """Update the confidence threshold for filtering detections"""
         self.confidence_threshold = max(0.0, min(1.0, threshold))

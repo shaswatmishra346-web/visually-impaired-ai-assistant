@@ -5,10 +5,8 @@ Run: python -m scripts.ocr_benchmark
 """
 import json
 import logging
-import os
 import sys
 from pathlib import Path
-from typing import List, Tuple
 
 import cv2
 import numpy as np
@@ -17,7 +15,7 @@ from Levenshtein import distance as levenshtein_distance
 # Add backend to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from app.services.ocr_service import get_ocr_service, OCRService
+from app.services.ocr_service import get_ocr_service
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -39,7 +37,7 @@ def calculate_wer(pred: str, target: str) -> float:
     return levenshtein_distance(pred_words, target_words) / len(target_words)
 
 
-def load_test_dataset(dataset_dir: Path) -> List[Tuple[np.ndarray, str]]:
+def load_test_dataset(dataset_dir: Path) -> list[tuple[np.ndarray, str]]:
     """
     Load test dataset from directory structure:
     dataset_dir/
@@ -69,7 +67,7 @@ def run_benchmark(
     dataset_dir: Path = Path("test_data/ocr_benchmark"),
     confidence_threshold: float = 0.5,
     enable_postprocessing: bool = True,
-    languages: List[str] = None
+    languages: list[str] | None = None
 ) -> dict:
     """
     Run OCR benchmark on test dataset.
@@ -172,7 +170,7 @@ def run_benchmark(
         "results": results
     }
 
-    logger.info(f"\n=== BENCHMARK RESULTS ===")
+    logger.info("\n=== BENCHMARK RESULTS ===")
     logger.info(f"Average CER: {avg_cer:.4f} ({avg_cer*100:.2f}%)")
     logger.info(f"Average WER: {avg_wer:.4f} ({avg_wer*100:.2f}%)")
     logger.info(f"Images CER ≤ 5%: {cer_pass}/{processed_count} ({summary['cer_pass_rate']*100:.1f}%)")
@@ -183,7 +181,7 @@ def run_benchmark(
 
 def find_optimal_threshold(
     dataset_dir: Path = Path("test_data/ocr_benchmark"),
-    languages: List[str] = None
+    languages: list[str] | None = None
 ) -> dict:
     """
     Find optimal confidence threshold by testing multiple values.
@@ -1337,7 +1335,7 @@ def create_sample_dataset(output_dir: Path, num_samples: int = 10):
         color = (0, 0, 0)  # Black text
 
         # Get text size
-        (text_width, text_height), baseline = cv2.getTextSize(text, font, font_scale, thickness)
+        (text_width, text_height), _baseline = cv2.getTextSize(text, font, font_scale, thickness)
 
         # Center text
         x = (img.shape[1] - text_width) // 2

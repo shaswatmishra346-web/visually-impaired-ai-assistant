@@ -175,12 +175,13 @@ async def validate_frame_size(request: Request, call_next):
 @app.get("/health")
 async def health_check():
     """Comprehensive health check for all services"""
+    import os
+
     from .services.object_detection_service import get_object_detection_service
     from .services.ocr_service import get_ocr_service
-    from .services.vlm_service import get_vlm_service
-    from .services.tts_service import get_tts_service
     from .services.redis_service import get_redis_service
-    import os
+    from .services.tts_service import get_tts_service
+    from .services.vlm_service import get_vlm_service
 
     health_status = {
         "status": "ok",

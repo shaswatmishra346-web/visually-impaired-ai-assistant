@@ -9,10 +9,10 @@ import base64
 import hashlib
 import json
 import logging
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Optional
 
 import cv2
 import numpy as np
@@ -29,11 +29,10 @@ from pydantic import BaseModel, Field, field_validator
 
 from ..core.auth import token_manager, verify_token
 from ..core.config import get_settings
-from ..core.geometry import estimate_distance, format_detection, get_direction
+from ..core.geometry import format_detection
 from ..core.validation import get_max_frame_size_base64, validate_base64_encoding
 from ..services.object_detection_service import get_object_detection_service
 from ..services.ocr_service import get_ocr_service
-from ..services.redis_service import get_redis_service
 from ..services.vlm_service import get_vlm_service
 
 router = APIRouter()
@@ -50,7 +49,6 @@ WS_HEARTBEAT_TIMEOUT = WS_HEARTBEAT_INTERVAL * 3  # 3x interval for timeout
 
 # Thread pool for CPU/GPU-bound inference tasks (prevents blocking event loop)
 # Max workers = number of CPU cores or 4, whichever is smaller
-import os
 INFERENCE_EXECUTOR = ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 4))
 
 # Emergency override settings
@@ -66,8 +64,8 @@ MAX_CONSECUTIVE_FAILURES = 3  # Number of consecutive failures before offline mo
 class FrameMessage(BaseModel):
     """WebSocket frame message with validation."""
     frame: str = Field(..., description="Base64 encoded JPEG image")
-    timestamp: Optional[float] = Field(None, description="Optional client timestamp")
-    client_id: Optional[str] = Field(None, description="Optional client identifier")
+    timestamp: float | None = Field(None, description="Optional client timestamp")
+    client_id: str | None = Field(None, description="Optional client identifier")
 
     @field_validator("frame")
     @classmethod
@@ -304,7 +302,7 @@ async def websocket_endpoint(
             # Expect to receive JSON with a base64-encoded frame or pong
             try:
                 data = await asyncio.wait_for(websocket.receive_text(), timeout=1.0)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 # No message received, continue loop to check heartbeat
                 continue
             except WebSocketDisconnect:
@@ -447,10 +445,10 @@ async def websocket_endpoint(
             heartbeat_task.cancel()
             try:
                 await asyncio.wait_for(heartbeat_task, timeout=1.0)
-            except (asyncio.CancelledError, asyncio.TimeoutError):
+            except (TimeoutError, asyncio.CancelledError):
                 pass
         manager.disconnect(websocket)
 
 
 # Export for offline/frontend use
-__all__ = ["check_emergency_conditions", "run_local_emergency_check", "EmergencyState", "EMERGENCY_DISTANCE_THRESHOLD", "EMERGENCY_CLASSES", "MAX_CONSECUTIVE_FAILURES"]
+__all__ = ["EMERGENCY_CLASSES", "EMERGENCY_DISTANCE_THRESHOLD", "MAX_CONSECUTIVE_FAILURES", "EmergencyState", "check_emergency_conditions", "run_local_emergency_check"]

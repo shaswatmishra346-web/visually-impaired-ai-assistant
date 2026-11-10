@@ -6,17 +6,17 @@ Supports multiple model backends with quality assessment and fallback chain.
 
 import logging
 import os
+import re
 import threading
 import time
-import re
 from enum import Enum
-from typing import Optional, List, Dict, Any
+from typing import Any
 
 import cv2
 import numpy as np
 import torch
 from PIL import Image
-from transformers import AutoProcessor, AutoModelForCausalLM, BlipForConditionalGeneration
+from transformers import AutoModelForCausalLM, AutoProcessor, BlipForConditionalGeneration
 
 from ..core.config import get_settings
 
@@ -127,10 +127,10 @@ class VLMService:
 
     def __init__(
         self,
-        model_type: Optional[VLMModelType] = None,
-        model_name: Optional[str] = None,
-        max_new_tokens: Optional[int] = None,
-        device: Optional[str] = None,
+        model_type: VLMModelType | None = None,
+        model_name: str | None = None,
+        max_new_tokens: int | None = None,
+        device: str | None = None,
         load_in_8bit: bool = False,
         load_in_4bit: bool = False
     ):
@@ -161,8 +161,8 @@ class VLMService:
                 config_model_type = _get_vlm_model_type_from_config()
                 if config_model_type == model_type:
                     model_name = settings.vlm_model_name
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug(f"Could not get config model name: {e}")
 
         # Override config with provided values
         if model_name:
@@ -175,8 +175,8 @@ class VLMService:
             settings = get_settings()
             if settings.vlm_local_model_path:
                 self.config["local_model_path"] = settings.vlm_local_model_path
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Could not get local model path from config: {e}")
 
         self.max_new_tokens = self.config["max_new_tokens"]
         self._model = None
@@ -337,7 +337,7 @@ class VLMService:
         except Exception:
             return 1.0
 
-    def _build_conversation_prompt(self, detections: Optional[List[Dict]] = None) -> str:
+    def _build_conversation_prompt(self, detections: list[dict] | None = None) -> str:
         """Build conversation prompt for VLM models that support it"""
         if not self.config.get("supports_conversation", False):
             return ""
@@ -371,7 +371,7 @@ class VLMService:
 
         return system_prompt + detection_context
 
-    def describe_scene(self, image: np.ndarray, detections: Optional[List[Dict]] = None) -> Dict[str, Any]:
+    def describe_scene(self, image: np.ndarray, detections: list[dict] | None = None) -> dict[str, Any]:
         """
         Generate scene description from an image with quality assessment
 
@@ -424,7 +424,7 @@ class VLMService:
             "quality_issues": ["all_methods_failed"]
         }
 
-    def _generate_vlm_description(self, image: np.ndarray, detections: Optional[List[Dict]] = None) -> Dict[str, Any]:
+    def _generate_vlm_description(self, image: np.ndarray, detections: list[dict] | None = None) -> dict[str, Any]:
         """Generate description using VLM model with quality metrics"""
         pil_image = self._preprocess_image(image)
 
@@ -511,7 +511,7 @@ class VLMService:
             "quality_score": quality_score
         }
 
-    def _calculate_quality_score(self, quality_issues: List[str], token_entropy: float, generation_time: float) -> float:
+    def _calculate_quality_score(self, quality_issues: list[str], token_entropy: float, generation_time: float) -> float:
         """Calculate overall quality score (0-1)"""
         score = 1.0
 
@@ -535,7 +535,7 @@ class VLMService:
 
         return max(0.0, min(1.0, score))
 
-    def _is_quality_acceptable(self, result: Dict[str, Any]) -> bool:
+    def _is_quality_acceptable(self, result: dict[str, Any]) -> bool:
         """Check if VLM result meets minimum quality threshold"""
         return (
             result.get("quality_score", 0) >= 0.4 and
@@ -543,7 +543,7 @@ class VLMService:
             "hallucination" not in result.get("quality_issues", [])
         )
 
-    def _generate_template_description(self, detections: List[Dict]) -> str:
+    def _generate_template_description(self, detections: list[dict]) -> str:
         """Generate description from object detections (template fallback)"""
         if not detections:
             return "No objects detected in scene"
@@ -572,7 +572,7 @@ class VLMService:
 
         return "Scene contains: " + "; ".join(parts) + "."
 
-    def get_performance_stats(self) -> Dict[str, Any]:
+    def get_performance_stats(self) -> dict[str, Any]:
         """Get current performance statistics"""
         stats = {
             'model_type': self.model_type.value,
@@ -615,15 +615,15 @@ class VLMService:
 
 
 # Singleton instances per model type
-_vlm_services: Dict[VLMModelType, VLMService] = {}
+_vlm_services: dict[VLMModelType, VLMService] = {}
 _vlm_services_lock = threading.Lock()
 
 
 def get_vlm_service(
-    model_type: Optional[VLMModelType] = None,
-    model_name: Optional[str] = None,
-    max_new_tokens: Optional[int] = None,
-    device: Optional[str] = None,
+    model_type: VLMModelType | None = None,
+    model_name: str | None = None,
+    max_new_tokens: int | None = None,
+    device: str | None = None,
     load_in_8bit: bool = False,
     load_in_4bit: bool = False
 ) -> VLMService:
@@ -641,8 +641,6 @@ def get_vlm_service(
     Returns:
         VLMService instance
     """
-    global _vlm_services
-
     # Use config default if model_type not specified
     if model_type is None:
         model_type = _get_vlm_model_type_from_config()
@@ -661,6 +659,6 @@ def get_vlm_service(
     return _vlm_services[model_type]
 
 
-def list_available_models() -> Dict[str, Dict]:
+def list_available_models() -> dict[str, dict]:
     """List all available VLM model configurations"""
     return {k.value: v for k, v in VLM_MODEL_CONFIGS.items()}

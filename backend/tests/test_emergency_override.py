@@ -1,19 +1,18 @@
 """
 Unit tests for Emergency Override functionality.
 """
-import pytest
 import time
-from unittest.mock import Mock, patch
-import numpy as np
 
+import numpy as np
+import pytest
 from app.api.websocket import (
-    check_emergency_conditions,
-    run_local_emergency_check,
-    EmergencyState,
-    EMERGENCY_DISTANCE_THRESHOLD,
+    EMERGENCY_APPROACH_RATE,
     EMERGENCY_CLASSES,
     EMERGENCY_DEBOUNCE_SECONDS,
-    EMERGENCY_APPROACH_RATE
+    EMERGENCY_DISTANCE_THRESHOLD,
+    EmergencyState,
+    check_emergency_conditions,
+    run_local_emergency_check,
 )
 
 

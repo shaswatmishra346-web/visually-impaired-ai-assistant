@@ -261,7 +261,7 @@ class ONNXObjectDetector:
         if len(predictions.shape) != 3:
             raise ValueError(f"Expected 3D predictions, got {len(predictions.shape)}D")
 
-        batch_size, dim1, dim2 = predictions.shape
+        _batch_size, dim1, dim2 = predictions.shape
 
         # Common YOLO formats:
         # Format A: [batch, 4+num_classes, num_detections] - e.g., [1, 84, 8400]

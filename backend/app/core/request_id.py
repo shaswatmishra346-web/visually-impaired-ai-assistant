@@ -4,9 +4,8 @@ Generates and propagates correlation IDs for request tracing.
 """
 
 import uuid
-from typing import Optional
 
-from fastapi import Request, Response
+from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
 

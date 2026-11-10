@@ -6,7 +6,7 @@ import secrets
 import threading
 import time
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Annotated, Any
 
 import redis
 from fastapi import Depends, HTTPException, Query, WebSocket, status
@@ -32,7 +32,7 @@ security = HTTPBearer(auto_error=False)
 
 
 async def get_optional_credentials(
-    credentials: HTTPAuthorizationCredentials | None = Depends(security),  # noqa: B008
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)] = None,
 ) -> HTTPAuthorizationCredentials | None:
     """Optional credentials dependency - returns None if not provided."""
     return credentials
@@ -69,7 +69,7 @@ def verify_token(token: str) -> dict[str, Any] | None:
 
 
 def get_current_user_id(
-    credentials: HTTPAuthorizationCredentials | None = Depends(get_optional_credentials),
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(get_optional_credentials)] = None,
 ) -> str:
     """Extract user ID from access token (for HTTP endpoints)."""
     if not credentials:

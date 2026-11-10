@@ -4,7 +4,6 @@ Centralized frame size and format validation to ensure consistency across the ap
 """
 
 import base64
-from typing import Optional
 
 from fastapi import HTTPException, status
 
@@ -22,7 +21,7 @@ MAX_FRAME_SIZE_BYTES = settings.max_frame_size_bytes
 MAX_FRAME_SIZE_BASE64 = int(MAX_FRAME_SIZE_BYTES * BASE64_OVERHEAD_RATIO)
 
 
-def validate_frame_size_base64(frame_b64: str, max_size: Optional[int] = None) -> None:
+def validate_frame_size_base64(frame_b64: str, max_size: int | None = None) -> None:
     """
     Validate base64 encoded frame size.
 
@@ -50,7 +49,7 @@ def validate_frame_size_base64(frame_b64: str, max_size: Optional[int] = None) -
         )
 
 
-def validate_frame_size_decoded(img_data: bytes, max_size: Optional[int] = None) -> None:
+def validate_frame_size_decoded(img_data: bytes, max_size: int | None = None) -> None:
     """
     Validate decoded frame size.
 

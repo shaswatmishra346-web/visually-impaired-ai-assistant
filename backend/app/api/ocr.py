@@ -13,7 +13,6 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from ..core.auth import get_current_user_id
-from ..core.config import get_settings
 from ..core.validation import validate_frame_size_base64, validate_frame_size_decoded
 from ..services.ocr_service import get_ocr_service
 

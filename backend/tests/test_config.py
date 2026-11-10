@@ -55,7 +55,7 @@ class TestSettings:
         """Test model path defaults."""
         settings = Settings()
 
-        assert settings.model_base_path == "./app/models"
+        assert settings.model_base_path == "/app/models"
         assert settings.yolo_model_path == "yolov8n.onnx"
         assert settings.yolo_model_full_path.endswith("yolov8n.onnx")
         assert settings.ocr_languages == ["en"]
