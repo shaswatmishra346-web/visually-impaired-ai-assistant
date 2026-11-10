@@ -32,34 +32,63 @@ From the memory files, the key goals include:
 4. **Hybrid Architecture Design**: Designed for edge-cloud separation (though not fully implemented)
 5. **VLM Implementation**: Vision-Language Model service implemented with multiple model support (BLIP, Mini-LLaVA, LLaVA, LLaVA-NeXT), quality assessment, and fallback chain
 6. **OCR Accuracy Framework**: Language model post-processing, adaptive confidence thresholding, and benchmark validation framework implemented
+7. **Emergency Hazard Override System**: ✅ **IMPLEMENTED** - Proximity (<1m) and approach detection with TTS/WebSocket priority override, debouncing, frontend emergency banner
+8. **Offline Safety Mode**: ✅ **IMPLEMENTED** - 3-failure threshold, auto-recovery, mode_change notifications, local emergency detection, template VLM fallback
+9. **Configuration Validation**: ✅ **FIXED** - Model path resolution works in Docker, SECRET_KEY validation strengthened, duplicate validator removed
+10. **ThreadPoolExecutor Cleanup**: ✅ **FIXED** - Graceful shutdown in lifespan with `wait=True, cancel_futures=True`
 
 ### ⚠️ Partially Meeting/Needs Improvement:
-1. **Emergency Override**: Safety feature for emergency proximity alerts overriding standard descriptions needs explicit implementation
-2. **Offline Functionality**: While designed for hybrid operation, explicit offline modes for core safety features aren't evident
+1. **Test Coverage**: Core service unit tests exist (10 test files, ~90 tests), but integration tests for API endpoints still needed
+2. **API Versioning**: No version prefix on routes (`/api/v1/...` recommended)
+3. **WebSocket Protocol**: No versioned message protocol
+4. **TTS Engine**: pyttsx3 has cross-platform issues; evaluation of alternatives needed
 
 ### ❌ Not Implemented:
-1. **Emergency Hazard Override System**: Proximity-based hazard detection with priority TTS/WebSocket override
-2. **Offline Safety Mode**: Local model caching and degraded-but-functional offline mode
-3. **Comprehensive Testing Framework**: Unit/integration tests exist for some services, but need expansion for performance benchmarking and accessibility testing
+1. **User Authentication**: Registration, login, token refresh, logout, password reset endpoints
+2. **Docker Multi-stage Builds**: Single-stage Dockerfiles, no production compose
+3. **CI/CD Integration**: No automated benchmark validation in pipeline
 
 ## Recommended Improvements (Remaining)
 
-### 1. Implement Emergency Hazard Override System
-- Add proximity-based hazard detection using object detection distances
-- Implement priority override in TTS queue and WebSocket messaging
-- Add visual/audio alerts for imminent hazards (< 1m)
+### 1. Authentication & User Management (High Priority)
+- Add user registration endpoint (`POST /auth/register`)
+- Add login endpoint (`POST /auth/login`) with JWT tokens
+- Add token refresh endpoint (`POST /auth/refresh`)
+- Add logout/revocation endpoint (`POST /auth/logout`)
+- Add password reset flow
+- Require WebSocket auth in production (remove dev fallback)
 
-### 2. Add Offline Safety Mode
-- Cache essential models locally (YOLO, BLIP, EasyOCR models)
-- Implement degraded mode: object detection + rule-based OCR + template VLM
-- Add connectivity detection and automatic fallback
+### 2. Test Coverage Expansion (High Priority)
+- Add integration tests for `/api/detect`, `/api/ocr`, `/api/describe`, `/api/speak` endpoints
+- Add WebSocket frame processing flow tests
+- Add auth middleware tests on all endpoints
 
-### 3. Implement Comprehensive Testing Framework
-- Expand unit tests for new OCR components (LM post-processor, adaptive threshold)
-- Add integration tests for VLM API endpoints
-- Implement performance benchmarking against goals (<100ms hazard, CER ≤5%)
-- Add accessibility testing (screen reader compatibility, contrast, etc.)
+### 3. Docker & Deployment (Medium Priority)
+- Multi-stage Dockerfiles (builder → runtime)
+- Complete docker-compose.yml with Redis, healthchecks, networks
+- Production configs (.env.production template)
+
+### 4. API Versioning & WebSocket Protocol (Medium Priority)
+- Add `/api/v1/` prefix to all routes
+- Define WebSocket message protocol with version field
+- Create TypeScript interfaces in frontend
+
+### 5. TTS Service Reliability (Medium Priority)
+- Evaluate edge-tts, piper-tts, coqui-tts alternatives
+- Refactor based on chosen engine
+- Add proper async support
 
 ## Next Steps
 
-The two critical missing safety features (Emergency Override, Offline Mode) should be prioritized as they directly impact user safety. The testing framework expansion will validate that all performance goals are met in production.
+**Completed in this review (2026-11-10):**
+- ✅ Fixed duplicate `secret_key` validator in config.py
+- ✅ Fixed model path resolution for Docker containers
+- ✅ Added ThreadPoolExecutor shutdown in lifespan
+- ✅ Verified VLM sync call is correct (no await needed)
+
+**Priority order for remaining work:**
+1. **Authentication foundation** (Sprint 1) - Required for production
+2. **Integration test coverage** (Sprint 2) - Validates all endpoints
+3. **Docker multi-stage builds & production compose** (Sprint 3) - Deployment readiness
+4. **API versioning + WebSocket protocol** (Sprint 4) - Forward compatibility
+5. **TTS engine evaluation & migration** (Sprint 5) - Cross-platform reliability

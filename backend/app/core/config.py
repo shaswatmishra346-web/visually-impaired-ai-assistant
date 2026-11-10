@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     redis_default_ttl: int = 300
 
     # Model Paths
-    model_base_path: str = Field(default="./app/models")
+    model_base_path: str = Field(default="/app/models")
     yolo_model_path: str = "yolov8n.onnx"
     ocr_languages: list[str] = Field(default_factory=lambda: ["en"])
     ocr_gpu: bool = False
@@ -68,12 +68,18 @@ class Settings(BaseSettings):
 
     @property
     def yolo_model_full_path(self) -> str:
-        """Get absolute path to YOLO model."""
+        """Get absolute path to YOLO model.
+
+        Uses absolute path from model_base_path (default /app/models in container,
+        configurable via MODEL_BASE_PATH env var for local dev).
+        """
         import os
         base = self.model_base_path
         if not os.path.isabs(base):
-            # Resolve relative to this file's directory
-            base = os.path.join(os.path.dirname(__file__), "..", "..", base)
+            # Fallback: resolve relative to project root (parent of backend/)
+            # This handles local development when not using absolute path
+            project_root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
+            base = os.path.join(project_root, base)
         return os.path.normpath(os.path.join(base, self.yolo_model_path))
 
     # TTS
@@ -92,12 +98,6 @@ class Settings(BaseSettings):
         env_file = ".env"
         env_file_encoding = "utf-8"
         case_sensitive = False
-
-    @validator("secret_key")
-    def validate_secret_key(cls, v):
-        if not v or len(v) < 32:
-            raise ValueError("SECRET_KEY must be at least 32 characters")
-        return v
 
     @validator("allowed_origins")
     def validate_origins(cls, v):

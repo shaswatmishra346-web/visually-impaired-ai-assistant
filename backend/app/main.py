@@ -13,6 +13,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .api import inference, ocr, tts, vlm, websocket
+from .api.websocket import INFERENCE_EXECUTOR
 from .core.auth import token_manager
 from .core.config import get_settings
 from .core.rate_limit import RateLimitMiddleware
@@ -89,6 +90,13 @@ async def lifespan(app: FastAPI):
             logger.info("Token manager cleanup thread stopped")
     except Exception as e:
         logger.error(f"Error stopping token manager: {e}")
+
+    # Shutdown ThreadPoolExecutor for inference tasks
+    try:
+        INFERENCE_EXECUTOR.shutdown(wait=True, cancel_futures=True)
+        logger.info("Inference thread pool shut down")
+    except Exception as e:
+        logger.error(f"Error shutting down inference thread pool: {e}")
 
     logger.info("Assistive AI Platform shut down complete")
 

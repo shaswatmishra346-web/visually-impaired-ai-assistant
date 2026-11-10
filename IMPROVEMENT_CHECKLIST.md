@@ -242,13 +242,16 @@ Generated from code review on 2026-11-09. Track progress on [GitHub Issues](http
   - [ ] Fail fast with clear error if missing
   - [ ] Same for any other required model files
 
-- [ ] **Fix `model_base_path` resolution** (`config.py:68-76`)
-  - [ ] Use absolute path or explicit project root
-  - [ ] Avoid `__file__` based resolution (breaks in some deployments)
+- [x] **Fix `model_base_path` resolution** (`config.py:68-76`) - **DONE**
+  - [x] Use absolute path default (`/app/models`) for Docker
+  - [x] Fallback resolves relative to project root (not `__file__`)
+  - [x] Configurable via `MODEL_BASE_PATH` env var
 
-- [ ] **Strengthen `SECRET_KEY` validation** (`config.py:95-114`)
-  - [ ] Add entropy check (warn on low-entropy keys)
-  - [ ] Document generation: `openssl rand -hex 32`
+- [x] **Strengthen `SECRET_KEY` validation** (`config.py:95-114`) - **DONE**
+  - [x] Minimum 32 chars enforced
+  - [x] Production check for weak/default keys (`changeme`, `secret`, `default`, `test`)
+  - [x] Error message includes generation hint: `openssl rand -hex 32`
+  - [x] Removed duplicate validator
 
 ---
 
@@ -307,12 +310,16 @@ Generated from code review on 2026-11-09. Track progress on [GitHub Issues](http
 - [x] Health check endpoint with per-service status
 - [x] Frame deduplication in WebSocket
 - [x] Thread pool for CPU-bound inference
+- [x] **ThreadPoolExecutor shutdown in lifespan** - **DONE** (main.py)
 - [x] Heartbeat/ping-pong for WebSocket keepalive
 - [x] Graceful degradation (fallback descriptions, CPU fallback)
 - [x] High contrast mode, auto-describe, emergency alerts
 - [x] Comprehensive geometry utilities with tests
 - [x] Configuration via Pydantic Settings with validation
 - [x] Token blacklisting with Redis + memory fallback
+- [x] **Fixed duplicate `secret_key` validator** - **DONE** (config.py)
+- [x] **Fixed model path resolution for Docker** - **DONE** (config.py)
+- [x] **Verified VLM sync call** - **CONFIRMED** (websocket.py:395)
 
 ---
 
