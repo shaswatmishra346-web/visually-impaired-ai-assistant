@@ -2,21 +2,8 @@
 
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { AppShell } from '@/components/app/AppShell'
-import { CameraView, type CameraViewRef } from '@/components/app/CameraView'
-import { Inter, JetBrains_Mono } from 'next/font/google'
+import { type CameraViewRef } from '@/components/app/CameraView'
 import { cn } from '@/lib/utils'
-
-const inter = Inter({
-  subsets: ['latin'],
-  variable: '--font-sans',
-  display: 'swap',
-})
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ['latin'],
-  variable: '--font-mono',
-  display: 'swap',
-})
 
 // Emergency alert type
 interface EmergencyAlert {
@@ -51,15 +38,13 @@ interface WSMessage {
   error?: string
   type?: string
   message?: string
+  timestamp?: number
 }
 
 export default function AssistiveApp() {
   const webcamRef = useRef<CameraViewRef>(null)
   const wsRef = useRef<WebSocket | null>(null)
-  const animationRef = useRef<number>()
   const lastFrameTime = useRef(0)
-  const audioRef = useRef<HTMLAudioElement | null>(null)
-  const speechSynthesisRef = useRef<SpeechSynthesis | null>(null)
   const lastEmergencyAlertRef = useRef<string>('')
   const emergencyDebounceRef = useRef<number>(0)
 
@@ -80,7 +65,6 @@ export default function AssistiveApp() {
   const [error, setError] = useState('')
   const [fps, setFps] = useState(0)
   const [latency, setLatency] = useState(0)
-  const [isProcessing, setIsProcessing] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [clientId] = useState(() => 'client_' + Math.random().toString(36).substr(2, 9))
   const [isClient, setIsClient] = useState(false)
@@ -121,10 +105,6 @@ export default function AssistiveApp() {
   // Initialize
   useEffect(() => {
     setIsClient(true)
-    if (!audioRef.current) {
-      audioRef.current = new Audio()
-    }
-    speechSynthesisRef.current = window.speechSynthesis || null
 
     // Load saved preferences
     if (typeof window !== 'undefined') {
@@ -163,23 +143,136 @@ export default function AssistiveApp() {
         }
 
         wsRef.current.send(JSON.stringify({ frame: base64 }))
-        setIsProcessing(true)
       }
     } catch (err) {
       console.error('Capture error:', err)
     }
   }, [])
 
-  // WebSocket connection
-  useEffect(() => {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    // Use the same host but port 8000 for backend
-    const backendHost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
-      ? 'localhost:8000'
-      : `${window.location.hostname}:8000`
-    const wsUrl = `${protocol}//${backendHost}/ws/${clientId}`
+  // Message handler extracted for reuse during reconnection
+  const handleWSMessage = useCallback((event: MessageEvent) => {
+    try {
+      const data: WSMessage = JSON.parse(event.data)
 
-    console.log('Connecting to:', wsUrl)
+      // Handle mode change notifications
+      if (data.type === 'mode_change') {
+        setOfflineMode(data.offline_mode || false)
+        if (data.message) {
+          setError(data.message)
+          setTimeout(() => setError(''), 5000)
+        }
+        return
+      }
+
+      // Handle ping/pong - respond to server heartbeats
+      if (data.type === 'ping') {
+        if (wsRef.current?.readyState === WebSocket.OPEN) {
+          wsRef.current.send(JSON.stringify({ type: 'pong', timestamp: data.timestamp }))
+        }
+        return
+      }
+      if (data.type === 'pong') {
+        return
+      }
+
+      if (data.error) {
+        console.error('Server error:', data.error)
+        setError(data.error)
+        return
+      }
+
+      // Update detections with bounding boxes for canvas overlay
+      if (data.detections) {
+        setDetections(data.detections)
+      }
+
+      // Update OCR results
+      if (data.ocr_results) {
+        setOcrResults(data.ocr_results)
+      }
+
+      // Update scene description
+      if (data.scene_description && data.scene_description !== sceneDescription) {
+        setSceneDescription(data.scene_description)
+        setLastDescription(data.scene_description)
+      }
+
+      // Update VLM metadata
+      if (data.vlm_source) {
+        setVlmSource(data.vlm_source)
+      }
+      if (data.vlm_fallback !== undefined) {
+        setVlmFallback(data.vlm_fallback)
+      }
+
+      // Handle emergency alerts from backend
+      if (data.emergency_alerts && data.emergency_alerts.length > 0) {
+        setEmergencyAlerts(data.emergency_alerts)
+
+        // Speak emergency alerts immediately (highest priority)
+        for (const alert of data.emergency_alerts) {
+          const alertKey = `${alert.type}_${alert.label}_${alert.direction}`
+          const now = Date.now()
+
+          // Debounce: don't repeat same alert within 3 seconds
+          if (alertKey !== lastEmergencyAlertRef.current || now - emergencyDebounceRef.current > 3000) {
+            speakText(alert.message, true)
+            lastEmergencyAlertRef.current = alertKey
+            emergencyDebounceRef.current = now
+          }
+        }
+
+        // Clear emergency alerts after 5 seconds
+        setTimeout(() => setEmergencyAlerts([]), 5000)
+      }
+
+      // Update offline mode
+      if (data.offline_mode !== undefined) {
+        setOfflineMode(data.offline_mode)
+      }
+
+      setLatency(data.latency_ms || 0)
+      setFps(data.fps || 0)
+      setIsLoading(false)
+    } catch (err) {
+      console.error('Message parse error:', err)
+    }
+  }, [sceneDescription, speakText])
+
+  // Create WebSocket connection (reusable for initial connect and reconnect)
+  const createWSConnection = useCallback(() => {
+    let wsUrl: string
+
+    // Allow override via NEXT_PUBLIC_BACKEND_URL env var (e.g., http://192.168.1.50:8000)
+    const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL
+
+    if (backendUrl) {
+      // Parse host from URL (e.g., "http://192.168.1.50:8000" -> "192.168.1.50:8000")
+      try {
+        const url = new URL(backendUrl)
+        const backendHost = url.host
+        // Use correct protocol for WebSocket
+        const wsProtocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+        wsUrl = `${wsProtocol}//${backendHost}/ws/${clientId}`
+        console.log('Connecting to (from NEXT_PUBLIC_BACKEND_URL):', wsUrl)
+      } catch {
+        // Fallback to auto-detection
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+        const backendHost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
+          ? 'localhost:8000'
+          : `${window.location.hostname}:8000`
+        wsUrl = `${protocol}//${backendHost}/ws/${clientId}`
+        console.log('Connecting to (fallback):', wsUrl)
+      }
+    } else {
+      // Auto-detect: same host as frontend, port 8000
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+      const backendHost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
+        ? 'localhost:8000'
+        : `${window.location.hostname}:8000`
+      wsUrl = `${protocol}//${backendHost}/ws/${clientId}`
+      console.log('Connecting to (auto-detect):', wsUrl)
+    }
 
     const ws = new WebSocket(wsUrl)
     wsRef.current = ws
@@ -188,114 +281,97 @@ export default function AssistiveApp() {
       console.log('WebSocket connected')
       setIsConnected(true)
       setError('')
+      setOfflineMode(false)
     }
 
-    ws.onmessage = (event) => {
-      try {
-        const data: WSMessage = JSON.parse(event.data)
+    ws.onmessage = handleWSMessage
 
-        // Handle mode change notifications
-        if (data.type === 'mode_change') {
-          setOfflineMode(data.offline_mode || false)
-          if (data.message) {
-            setError(data.message)
-            setTimeout(() => setError(''), 5000)
-          }
-          return
-        }
-
-        // Handle ping/pong
-        if (data.type === 'ping' || data.type === 'pong') {
-          return
-        }
-
-        if (data.error) {
-          console.error('Server error:', data.error)
-          setError(data.error)
-          return
-        }
-
-        // Update detections with bounding boxes for canvas overlay
-        if (data.detections) {
-          setDetections(data.detections)
-        }
-
-        // Update OCR results
-        if (data.ocr_results) {
-          setOcrResults(data.ocr_results)
-        }
-
-        // Update scene description
-        if (data.scene_description && data.scene_description !== sceneDescription) {
-          setSceneDescription(data.scene_description)
-          setLastDescription(data.scene_description)
-        }
-
-        // Update VLM metadata
-        if (data.vlm_source) {
-          setVlmSource(data.vlm_source)
-        }
-        if (data.vlm_fallback !== undefined) {
-          setVlmFallback(data.vlm_fallback)
-        }
-
-        // Handle emergency alerts from backend
-        if (data.emergency_alerts && data.emergency_alerts.length > 0) {
-          setEmergencyAlerts(data.emergency_alerts)
-
-          // Speak emergency alerts immediately (highest priority)
-          for (const alert of data.emergency_alerts) {
-            const alertKey = `${alert.type}_${alert.label}_${alert.direction}`
-            const now = Date.now()
-
-            // Debounce: don't repeat same alert within 3 seconds
-            if (alertKey !== lastEmergencyAlertRef.current || now - emergencyDebounceRef.current > 3000) {
-              speakText(alert.message, true)
-              lastEmergencyAlertRef.current = alertKey
-              emergencyDebounceRef.current = now
-            }
-          }
-
-          // Clear emergency alerts after 5 seconds
-          setTimeout(() => setEmergencyAlerts([]), 5000)
-        }
-
-        // Update offline mode
-        if (data.offline_mode !== undefined) {
-          setOfflineMode(data.offline_mode)
-        }
-
-        setLatency(data.latency_ms || 0)
-        setFps(data.fps || 0)
-        setIsProcessing(false)
-        setIsLoading(false)
-      } catch (err) {
-        console.error('Message parse error:', err)
-      }
-    }
-
-    ws.onclose = () => {
-      console.log('WebSocket disconnected')
+    ws.onclose = (event) => {
+      console.log(`WebSocket disconnected (code: ${event.code}, reason: ${event.reason || 'none'})`)
       setIsConnected(false)
-      setOfflineMode(true) // Assume offline when disconnected
+      setOfflineMode(true)
       setError('Connection lost. Reconnecting...')
-      // Attempt reconnect after 3 seconds
-      setTimeout(() => {
-        if (wsRef.current?.readyState === WebSocket.CLOSED) {
-          window.location.reload()
+
+      // Exponential backoff reconnection (max 30 seconds)
+      const attemptReconnect = (attempt = 1) => {
+        // Check if we should stop reconnecting (component unmounted or manually closed)
+        if (wsRef.current && wsRef.current.readyState !== WebSocket.CLOSED) {
+          console.log('WebSocket no longer closed, stopping reconnect')
+          return
         }
-      }, 3000)
+
+        const delay = Math.min(1000 * Math.pow(2, attempt - 1), 30000)
+        console.log(`Reconnection attempt ${attempt} in ${delay}ms`)
+
+        setTimeout(() => {
+          // Double-check we still need to reconnect
+          if (wsRef.current && wsRef.current.readyState !== WebSocket.CLOSED) {
+            return
+          }
+
+          const newWs = createWSConnection()
+
+          // Properly set up event handlers for the new connection
+          newWs.onclose = (closeEvent) => {
+            console.log(`WebSocket disconnected again (code: ${closeEvent.code}, reason: ${closeEvent.reason || 'none'})`)
+            setIsConnected(false)
+            setOfflineMode(true)
+            setError('Connection lost. Reconnecting...')
+            attemptReconnect(attempt + 1)
+          }
+          newWs.onerror = (err) => {
+            console.error('WebSocket error:', err)
+            setError('Connection error. Check if backend is running on port 8000.')
+            // Error will be followed by onclose, which handles reconnection
+          }
+        }, delay)
+      }
+
+      attemptReconnect(1)
     }
 
     ws.onerror = (err) => {
       console.error('WebSocket error:', err)
       setError('Connection error. Check if backend is running on port 8000.')
+      // onclose will fire after this and handle reconnection
     }
+
+    return ws
+  }, [clientId, handleWSMessage])
+
+  // WebSocket connection
+  useEffect(() => {
+    const ws = createWSConnection()
 
     return () => {
       ws.close()
     }
-  }, [clientId, sceneDescription, speakText])
+  }, [createWSConnection])
+
+  // Frame capture loop - captures and sends frames at ~15 FPS when connected
+  useEffect(() => {
+    let animationFrameId: number
+    let lastCaptureTime = 0
+
+    const captureLoop = (timestamp: number) => {
+      // Only capture if connected and enough time has passed (~66ms = 15 FPS)
+      if (wsRef.current?.readyState === WebSocket.OPEN && timestamp - lastCaptureTime >= 66) {
+        lastCaptureTime = timestamp
+        captureAndSend()
+      }
+      animationFrameId = requestAnimationFrame(captureLoop)
+    }
+
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      animationFrameId = requestAnimationFrame(captureLoop)
+    }
+
+    return () => {
+      if (animationFrameId) {
+        cancelAnimationFrame(animationFrameId)
+      }
+    }
+  }, [captureAndSend, isConnected])
 
   // Auto-describe scene when description changes
   useEffect(() => {
@@ -320,13 +396,6 @@ export default function AssistiveApp() {
     }
   }, [detections, speakText])
 
-  const videoConstraints = {
-    facingMode: 'environment', // Use back camera on mobile
-    width: { ideal: 1280 },
-    height: { ideal: 720 },
-    frameRate: { ideal: 30, max: 30 }
-  }
-
   // Handler functions
   const handleDescribeScene = useCallback(() => {
     setIsLoading(true)
@@ -347,10 +416,6 @@ export default function AssistiveApp() {
     speakText(text)
   }, [ocrResults, speakText])
 
-  const handleSpeakDescription = useCallback(() => {
-    speakText(sceneDescription || 'No scene description available')
-  }, [sceneDescription, speakText])
-
   const handleToggleAutoDescribe = useCallback(() => {
     const newValue = !autoDescribe
     setAutoDescribe(newValue)
@@ -365,7 +430,7 @@ export default function AssistiveApp() {
   }, [highContrast])
 
   return (
-    <div className={cn(`${inter.variable} ${jetbrainsMono.variable} min-h-screen bg-bg-primary flex flex-col`, highContrast && 'high-contrast', offlineMode && 'offline-mode')}>
+    <div className={cn(`min-h-screen bg-bg-primary flex flex-col`, highContrast && 'high-contrast', offlineMode && 'offline-mode')}>
       <AppShell
         isConnected={isConnected}
         detections={detections}
@@ -387,6 +452,7 @@ export default function AssistiveApp() {
         vlmSource={vlmSource}
         vlmFallback={vlmFallback}
         emergencyAlerts={emergencyAlerts}
+        cameraRef={webcamRef as React.RefObject<CameraViewRef>}
       />
     </div>
   )

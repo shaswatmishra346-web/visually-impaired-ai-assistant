@@ -4,24 +4,25 @@ import * as React from 'react'
 import { cn } from '@/lib/utils'
 
 export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
-  variant?: 'default' | 'hover' | 'interactive' | 'glass'
+  variant?: 'elevated' | 'outlined' | 'emergency' | 'hover' | 'interactive'
   padding?: 'none' | 'sm' | 'md' | 'lg'
 }
 
 const Card = React.forwardRef<HTMLDivElement, CardProps>(
-  ({ className, variant = 'default', padding = 'md', children, ...props }, ref) => {
+  ({ className, variant = 'elevated', padding = 'md', children, ...props }, ref) => {
     const variantClasses = {
-      default: 'card',
+      elevated: 'card-elevated',
+      outlined: 'card-outlined',
+      emergency: 'card-emergency',
       hover: 'card-hover',
       interactive: 'card-interactive',
-      glass: 'glass',
     }
 
     const paddingClasses = {
       none: '',
-      sm: 'p-4',
-      md: 'p-6',
-      lg: 'p-8',
+      sm: 'p-3',
+      md: 'p-5',
+      lg: 'p-6',
     }
 
     return (
@@ -48,7 +49,7 @@ export const CardTitle = React.forwardRef<HTMLHeadingElement, React.HTMLAttribut
   ({ className, ...props }, ref) => (
     <h3
       ref={ref}
-      className={cn('text-heading-md text-text-primary font-semibold', className)}
+      className={cn('text-lg font-semibold text-text-primary', className)}
       {...props}
     />
   )
@@ -59,7 +60,7 @@ export const CardDescription = React.forwardRef<HTMLParagraphElement, React.HTML
   ({ className, ...props }, ref) => (
     <p
       ref={ref}
-      className={cn('mt-1 text-body-sm text-text-muted', className)}
+      className={cn('mt-1 text-sm text-text-secondary', className)}
       {...props}
     />
   )

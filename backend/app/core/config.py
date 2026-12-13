@@ -24,7 +24,10 @@ class Settings(BaseSettings):
     workers: int = 1
 
     # Security
-    secret_key: str = Field(default="")
+    secret_key: str = Field(
+        default="",
+        description="Must be set via SECRET_KEY env var (generate: openssl rand -hex 32)"
+    )
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 30
     refresh_token_expire_days: int = 7
@@ -65,6 +68,7 @@ class Settings(BaseSettings):
     ocr_gpu: bool = False
     vlm_model_name: str = "Salesforce/blip-image-captioning-base"
     vlm_local_model_path: str | None = None  # Optional local path for offline use
+    vlm_load_timeout: int = 120  # Timeout in seconds for VLM model loading
 
     @property
     def yolo_model_full_path(self) -> str:
@@ -72,14 +76,32 @@ class Settings(BaseSettings):
 
         Uses absolute path from model_base_path (default /app/models in container,
         configurable via MODEL_BASE_PATH env var for local dev).
+        Falls back to local development path if the configured path doesn't exist.
         """
         import os
         base = self.model_base_path
-        if not os.path.isabs(base):
-            # Fallback: resolve relative to project root (parent of backend/)
-            # This handles local development when not using absolute path
-            project_root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-            base = os.path.join(project_root, base)
+
+        # First try the configured path
+        candidate = os.path.normpath(os.path.join(base, self.yolo_model_path))
+        if os.path.exists(candidate):
+            return candidate
+
+        # If configured path doesn't exist, try relative to project root
+        # This handles local development when MODEL_BASE_PATH is set to Docker path
+        project_root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
+        local_base = os.path.join(project_root, base.lstrip('/'))
+        candidate = os.path.normpath(os.path.join(local_base, self.yolo_model_path))
+        if os.path.exists(candidate):
+            return candidate
+
+        # Last resort: check common local model locations
+        local_model_dir = os.path.join(project_root, "backend", "app", "models")
+        candidate = os.path.normpath(os.path.join(local_model_dir, self.yolo_model_path))
+        if os.path.exists(candidate):
+            return candidate
+
+        # Return the original candidate even if it doesn't exist
+        # (will be handled gracefully at runtime with proper error message)
         return os.path.normpath(os.path.join(base, self.yolo_model_path))
 
     # TTS
@@ -107,11 +129,20 @@ class Settings(BaseSettings):
 
     @validator("secret_key")
     def validate_secret_key(cls, v):
-        if not v or len(v) < 32:
-            raise ValueError("SECRET_KEY must be at least 32 characters. Generate one with: openssl rand -hex 32")
-        # Warn if using a default/weak key in production
-        if os.getenv("ENVIRONMENT") == "production" and v in ("changeme", "secret", "default", "test"):
-            raise ValueError("SECRET_KEY appears to be a default/weak value. Use a strong random key in production.")
+        if not v:
+            raise ValueError(
+                "SECRET_KEY is required. Generate one with: openssl rand -hex 32"
+            )
+        if len(v) < 32:
+            raise ValueError("SECRET_KEY must be at least 32 characters")
+
+        # Entropy check - reject obvious patterns
+        import re
+        if re.match(r'^(.)\1+$', v):  # All same char
+            raise ValueError("SECRET_KEY appears to be a weak/repeated value")
+        if v.lower() in ("changeme", "secret", "default", "test", "dev", "local"):
+            raise ValueError("SECRET_KEY appears to be a default/weak value. Use a strong random key.")
+
         return v
 
 

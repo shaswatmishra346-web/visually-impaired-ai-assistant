@@ -219,42 +219,44 @@ class TokenManager:
         return f"token_blacklist:{token}"
 
     def blacklist(self, token: str, expires_at: float):
-        """Add token to blacklist."""
-        # Calculate TTL from expires_at
-        ttl = int(expires_at - time.time())
-        if ttl <= 0:
-            # For very short expiries, still add to memory with 1 second TTL
-            ttl = 1
+        """Add token to blacklist atomically."""
+        ttl = max(1, int(expires_at - time.time()))
 
         if self._redis_client:
             try:
                 key = self._get_redis_key(token)
-                self._redis_client.setex(key, ttl, "1")
+                # SET with NX (only if not exists) + EX (expiry) - atomic
+                self._redis_client.set(key, "1", ex=ttl, nx=True)
                 return
             except redis.RedisError as e:
-                logger.warning(f"Redis error during blacklist, falling back to memory: {e}")
+                logger.warning(f"Redis error during blacklist: {e}")
 
         # Fallback to memory
-        self._memory_blacklist[token] = expires_at
-        # Don't call _cleanup_memory here - let the background thread handle it
+        with self._cleanup_lock:
+            self._memory_blacklist[token] = expires_at
 
     def is_blacklisted(self, token: str) -> bool:
-        """Check if token is blacklisted."""
-        # Check memory store with lock to avoid race condition
+        """Check if token is blacklisted. Thread-safe with lock held for entire check."""
+        now = time.time()
+
+        # Check memory store WITH lock held
         with self._cleanup_lock:
             if token in self._memory_blacklist:
-                # Check if this specific token is expired
-                if self._memory_blacklist[token] <= time.time():
+                expires_at = self._memory_blacklist[token]
+                if expires_at <= now:
                     self._memory_blacklist.pop(token, None)
-                    return False
-                return True
+                    # Fall through to Redis check (may have been added there too)
+                else:
+                    return True
 
+        # Redis check (outside lock to avoid blocking)
         if self._redis_client:
             try:
                 key = self._get_redis_key(token)
+                # Atomic check in Redis
                 return self._redis_client.exists(key) > 0
             except redis.RedisError as e:
-                logger.warning(f"Redis error during blacklist check, falling back to memory: {e}")
+                logger.warning(f"Redis error during blacklist check: {e}")
 
         return False
 

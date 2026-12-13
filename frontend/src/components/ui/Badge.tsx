@@ -4,7 +4,7 @@ import * as React from 'react'
 import { cn } from '@/lib/utils'
 
 export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
-  variant?: 'primary' | 'success' | 'warning' | 'danger' | 'neutral' | 'outline'
+  variant?: 'primary' | 'success' | 'warning' | 'danger' | 'neutral'
   size?: 'sm' | 'md' | 'lg'
   dot?: boolean
   dotColor?: string
@@ -18,19 +18,27 @@ const Badge = React.forwardRef<HTMLSpanElement, BadgeProps>(
       warning: 'badge-warning',
       danger: 'badge-danger',
       neutral: 'badge-neutral',
-      outline: 'badge-neutral border-border-default bg-transparent',
     }
 
     const sizeClasses = {
-      sm: 'px-2 py-0.5 text-[0.625rem] gap-1',
-      md: 'px-3 py-1 text-caption gap-1.5',
-      lg: 'px-4 py-1.5 text-body-sm gap-2',
+      sm: 'px-2 py-0.5 text-xs gap-1',
+      md: 'px-2 py-0.5 text-xs gap-1.5',
+      lg: 'px-3 py-1 text-sm gap-2',
     }
+
+    const dotClasses = cn(
+      dot && 'badge-dot',
+      dot && variant === 'primary' && 'badge-dot-primary',
+      dot && variant === 'success' && 'badge-dot-success',
+      dot && variant === 'warning' && 'badge-dot-warning',
+      dot && variant === 'danger' && 'badge-dot-danger',
+      dot && variant === 'neutral' && 'badge-dot-neutral'
+    )
 
     return (
       <span
         ref={ref}
-        className={cn('inline-flex items-center font-medium rounded-full transition-colors', variantClasses[variant], sizeClasses[size], className)}
+        className={cn('inline-flex items-center font-medium rounded-full transition-colors', variantClasses[variant], sizeClasses[size], dotClasses, className)}
         {...props}
       >
         {dot && (

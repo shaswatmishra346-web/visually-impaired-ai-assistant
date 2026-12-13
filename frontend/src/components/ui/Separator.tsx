@@ -7,12 +7,13 @@ import { cn } from '@/lib/utils'
 const Separator = React.forwardRef<
   React.ElementRef<typeof SeparatorPrimitive.Root>,
   React.ComponentPropsWithoutRef<typeof SeparatorPrimitive.Root> & {
-    variant?: 'default' | 'strong' | 'dashed'
+    variant?: 'subtle' | 'default' | 'strong' | 'dashed'
   }
->(({ className, variant = 'default', orientation = 'horizontal', decorative = true, ...props }, ref) => {
+>(({ className, variant = 'subtle', orientation = 'horizontal', decorative = true, ...props }, ref) => {
   const variantClasses = {
-    default: 'bg-border-subtle',
-    strong: 'bg-border-default',
+    subtle: 'bg-border-subtle',
+    default: 'bg-border-default',
+    strong: 'bg-border-strong',
     dashed: 'bg-border-subtle border-t-[1px] border-dashed',
   }
 

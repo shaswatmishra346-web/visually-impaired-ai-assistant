@@ -6,10 +6,11 @@ import { cn } from '@/lib/utils'
 
 export interface ButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'outline'
+  variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'emergency' | 'outline'
   size?: 'sm' | 'md' | 'lg' | 'icon'
   loading?: boolean
   asChild?: boolean
+  error?: boolean
 }
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
@@ -21,6 +22,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       loading = false,
       asChild = false,
       disabled,
+      error = false,
       children,
       ...props
     },
@@ -33,6 +35,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       secondary: 'btn-secondary',
       ghost: 'btn-ghost',
       danger: 'btn-danger',
+      emergency: 'btn-emergency',
       outline: 'btn-outline',
     }
 
@@ -43,16 +46,23 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       icon: 'btn-icon',
     }
 
+    const stateClasses = cn(
+      error && 'btn-error',
+      loading && 'btn-loading'
+    )
+
     return (
       <Comp
         className={cn(
           variantClasses[variant],
           sizeClasses[size],
+          stateClasses,
           className
         )}
         ref={ref}
         disabled={disabled || loading}
         aria-busy={loading}
+        aria-disabled={disabled || loading}
         {...props}
       >
         {loading ? (

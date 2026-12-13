@@ -4,7 +4,7 @@ import * as React from 'react'
 import { cn } from '@/lib/utils'
 
 export interface StatusIndicatorProps extends React.HTMLAttributes<HTMLSpanElement> {
-  status: 'online' | 'offline' | 'connecting' | 'warning'
+  status: 'online' | 'offline' | 'connecting' | 'warning' | 'emergency'
   size?: 'sm' | 'md' | 'lg'
   label?: string
   showPulse?: boolean
@@ -13,29 +13,23 @@ export interface StatusIndicatorProps extends React.HTMLAttributes<HTMLSpanEleme
 const StatusIndicator = React.forwardRef<HTMLSpanElement, StatusIndicatorProps>(
   ({ className, status, size = 'md', label, showPulse = true, children, ...props }, ref) => {
     const sizeClasses = {
-      sm: 'h-1.5 w-1.5',
-      md: 'h-2 w-2',
-      lg: 'h-3 w-3',
+      sm: 'status-dot',
+      md: 'status-dot-md',
+      lg: 'status-dot-lg',
     }
 
     const labelSizes = {
-      sm: 'text-caption',
-      md: 'text-body-xs',
-      lg: 'text-body-sm',
+      sm: 'text-xs',
+      md: 'text-xs',
+      lg: 'text-sm',
     }
 
     const statusClasses = {
-      online: 'bg-success-500',
-      offline: 'bg-danger-500',
-      connecting: 'bg-warning-500',
-      warning: 'bg-warning-500',
-    }
-
-    const pulseClasses = {
-      online: showPulse ? 'animate-pulse-soft' : '',
-      offline: '',
-      connecting: 'animate-pulse-soft',
-      warning: 'animate-bounce-soft',
+      online: 'status-online',
+      offline: 'status-offline',
+      connecting: 'status-connecting',
+      warning: 'status-warning',
+      emergency: 'status-emergency',
     }
 
     return (
@@ -48,8 +42,7 @@ const StatusIndicator = React.forwardRef<HTMLSpanElement, StatusIndicatorProps>(
           className={cn(
             'relative flex-shrink-0 rounded-full',
             sizeClasses[size],
-            statusClasses[status],
-            pulseClasses[status]
+            statusClasses[status]
           )}
           aria-hidden="true"
         >
@@ -57,9 +50,10 @@ const StatusIndicator = React.forwardRef<HTMLSpanElement, StatusIndicatorProps>(
             <span
               className={cn(
                 'absolute inset-0 rounded-full opacity-30 animate-ping',
-                status === 'online' && 'bg-success-500',
-                status === 'connecting' && 'bg-warning-500',
-                status === 'warning' && 'bg-warning-500'
+                status === 'online' && 'bg-status-success',
+                status === 'connecting' && 'bg-status-warning',
+                status === 'warning' && 'bg-status-warning',
+                status === 'emergency' && 'bg-status-danger'
               )}
               aria-hidden="true"
             />

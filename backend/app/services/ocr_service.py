@@ -5,6 +5,7 @@ Supports language model post-processing, adaptive thresholding, and benchmark va
 """
 
 import logging
+import os
 import re
 import threading
 import time
@@ -117,6 +118,9 @@ class LanguageModelPostProcessor:
         Returns:
             Tuple of (corrected_text, confidence_score)
         """
+        # Lazy initialization
+        self._initialize()
+
         if not self._initialized or not TRANSFORMERS_AVAILABLE:
             return text, 0.0
 
@@ -912,3 +916,10 @@ def get_ocr_service(
                     adaptive_threshold_config=adaptive_threshold_config
                 )
     return _ocr_service
+
+
+def reset_ocr_service() -> None:
+    """Reset the singleton instance (useful for config reload or testing)."""
+    global _ocr_service
+    with _ocr_service_lock:
+        _ocr_service = None

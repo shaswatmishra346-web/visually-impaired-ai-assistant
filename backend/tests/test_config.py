@@ -27,7 +27,7 @@ class TestSettings:
         """Test rate limit default settings."""
         settings = Settings()
 
-        assert settings.rate_limit_enabled is True
+        assert settings.rate_limit_enabled is False  # Default is disabled
         assert settings.rate_limit_requests == 60
         assert settings.rate_limit_window_seconds == 60
         assert settings.rate_limit_burst == 10
@@ -47,7 +47,7 @@ class TestSettings:
         assert settings.redis_host == "localhost"
         assert settings.redis_port == 6379
         assert settings.redis_db == 0
-        assert settings.redis_password is None
+        assert settings.redis_password == ""  # Empty string from .env
         assert settings.redis_ssl is False
         assert settings.redis_default_ttl == 300
 

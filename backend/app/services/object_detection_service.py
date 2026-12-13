@@ -148,3 +148,10 @@ def get_object_detection_service(model_path: str | None = None) -> ObjectDetecti
             if _detection_service is None:  # Double-checked locking
                 _detection_service = ObjectDetectionService(model_path)
     return _detection_service
+
+
+def reset_object_detection_service() -> None:
+    """Reset the singleton instance (useful for config reload or testing)."""
+    global _detection_service
+    with _detection_service_lock:
+        _detection_service = None

@@ -381,3 +381,9 @@ def get_object_detector(model_path: str | None = None) -> ONNXObjectDetector:
             model_path = settings.yolo_model_full_path
         _detector_instance = ONNXObjectDetector(model_path)
     return _detector_instance
+
+
+def reset_object_detector() -> None:
+    """Reset the singleton instance (useful for config reload or testing)."""
+    global _detector_instance
+    _detector_instance = None

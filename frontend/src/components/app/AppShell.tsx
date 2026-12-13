@@ -7,10 +7,10 @@ import { SceneDescriptionPanel } from './SceneDescriptionPanel'
 import { OCRPanel } from './OCRPanel'
 import { StatsBar } from './StatsBar'
 import { Button } from '@/components/ui/Button'
-import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card'
 import { Badge } from '@/components/ui/Badge'
 import { Switch } from '@/components/ui/Switch'
 import { Separator } from '@/components/ui/Separator'
+import { StatusIndicator } from '@/components/ui/StatusIndicator'
 import { cn } from '@/lib/utils'
 
 export interface AppShellProps {
@@ -32,7 +32,8 @@ export interface AppShellProps {
   fps: number
   latency: number
   error?: string
-  onSpeak: (text: string) => void
+// eslint-disable-next-line no-unused-vars
+  onSpeak: (_text: string) => void
   onDescribeScene: () => void
   onAnnounceObjects: () => void
   onReadText: () => void
@@ -51,6 +52,7 @@ export interface AppShellProps {
     message: string
     approach_rate?: number
   }>
+  cameraRef: React.RefObject<CameraViewRef>
 }
 
 export function AppShell({
@@ -74,21 +76,17 @@ export function AppShell({
   vlmSource,
   vlmFallback,
   emergencyAlerts,
+  cameraRef,
 }: AppShellProps) {
-  const [showControls, setShowControls] = React.useState(true)
-
   // Combine backend emergency alerts with local detection-based emergencies
   const emergencyDetections = detections.filter((d) => d.distance < 1.5)
-  const hasEmergency = emergencyDetections.length > 0 || emergencyAlerts.length > 0
-
-  const cameraRef = React.useRef<CameraViewRef>(null)
 
   return (
     <div className={cn('min-h-screen bg-bg-primary flex flex-col', highContrast && 'high-contrast')}>
       {/* Emergency Banner - Backend alerts take priority */}
       {emergencyAlerts.length > 0 && (
         <div
-          className="fixed top-0 left-0 right-0 z-50 bg-danger-600 px-4 py-2 text-center animate-pulse-soft"
+          className="fixed top-0 left-0 right-0 z-50 bg-status-danger px-4 py-2 text-center animate-pulse-subtle"
           role="alert"
           aria-live="assertive"
         >
@@ -96,7 +94,7 @@ export function AppShell({
             <svg className="h-5 w-5 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
               <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
             </svg>
-            <span className="text-body-sm font-medium text-white">
+            <span className="text-sm font-medium text-surface-strong">
               {emergencyAlerts.map((a) => a.message).join('; ')}
             </span>
           </div>
@@ -105,7 +103,7 @@ export function AppShell({
       {/* Local Emergency Banner (fallback when no backend alerts) */}
       {emergencyAlerts.length === 0 && emergencyDetections.length > 0 && (
         <div
-          className="fixed top-0 left-0 right-0 z-50 bg-danger-600 px-4 py-2 text-center animate-pulse-soft"
+          className="fixed top-0 left-0 right-0 z-50 bg-status-danger px-4 py-2 text-center animate-pulse-subtle"
           role="alert"
           aria-live="assertive"
         >
@@ -113,7 +111,7 @@ export function AppShell({
             <svg className="h-5 w-5 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
               <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
             </svg>
-            <span className="text-body-sm font-medium text-white">
+            <span className="text-sm font-medium text-surface-strong">
               {emergencyDetections.map((d) => `${d.label} at ${d.distance.toFixed(1)}m ${d.direction}`).join(', ')}
             </span>
           </div>
@@ -136,13 +134,7 @@ export function AppShell({
         <div className="relative flex-1 w-full lg:w-1/2 min-h-0">
           <CameraView
             ref={cameraRef}
-            videoConstraints={{
-              facingMode: 'environment',
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
-              frameRate: { ideal: 30, max: 30 },
-            }}
-            className="w-full h-full"
+            className="w-full h-full min-h-full"
           />
 
           {/* Camera Overlay Controls */}
@@ -150,16 +142,14 @@ export function AppShell({
             {/* Left: Connection Status */}
             <div className="pointer-events-auto flex flex-col gap-2">
               <div className="flex items-center gap-2 flex-wrap">
-                <Badge
-                  variant={isConnected ? (offlineMode ? 'warning' : 'success') : 'danger'}
+                <StatusIndicator
+                  status={isConnected ? (offlineMode ? 'warning' : 'online') : 'offline'}
                   size="sm"
-                  dot
-                  className="bg-black/60 backdrop-blur-sm"
-                >
-                  {offlineMode ? 'Offline Mode' : isConnected ? 'Live' : 'Offline'}
-                </Badge>
+                  label={offlineMode ? 'Offline Mode' : isConnected ? 'Live' : 'Offline'}
+                  className="bg-surface-base/60 backdrop-blur-sm px-2 py-1 rounded-full"
+                />
                 {isLoading && (
-                  <Badge variant="primary" size="sm" dot className="bg-black/60 backdrop-blur-sm">
+                  <Badge variant="primary" size="sm" dot className="bg-surface-base/60 backdrop-blur-sm">
                     Processing
                   </Badge>
                 )}
@@ -168,7 +158,7 @@ export function AppShell({
                   <Badge
                     variant={vlmFallback ? 'warning' : 'primary'}
                     size="sm"
-                    className="bg-black/60 backdrop-blur-sm"
+                    className="bg-surface-base/60 backdrop-blur-sm"
                   >
                     {vlmSource === 'blip' ? 'AI' : vlmSource === 'template' ? 'Template' : 'Static'}
                     {vlmFallback && ' (fallback)'}
@@ -177,7 +167,7 @@ export function AppShell({
               </div>
               {/* Offline Mode Banner */}
               {offlineMode && (
-                <div className="flex items-center gap-2 text-xs text-warning-400 bg-warning-900/30 px-2 py-1 rounded">
+                <div className="flex items-center gap-2 text-xs text-status-warning bg-status-warning/20 px-2 py-1 rounded-full">
                   <svg className="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18.364 5.636l-3.536 3.536m0 5.656l3.536 3.536M9.172 9.172L5.636 5.636m3.536 9.192l-3.536 3.536M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-5 0a4 4 0 11-8 0 4 4 0 018 0z" />
                   </svg>
@@ -193,7 +183,7 @@ export function AppShell({
                 size="icon"
                 onClick={onDescribeScene}
                 disabled={isLoading}
-                className="bg-black/60 backdrop-blur-sm hover:bg-brand-500/20 text-white"
+                className="bg-surface-base/60 backdrop-blur-sm hover:bg-surface-muted/20 text-text-on-dark"
                 aria-label="Describe scene"
               >
                 <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -205,7 +195,7 @@ export function AppShell({
                 size="icon"
                 onClick={onAnnounceObjects}
                 disabled={detections.length === 0}
-                className="bg-black/60 backdrop-blur-sm hover:bg-brand-500/20 text-white"
+                className="bg-surface-base/60 backdrop-blur-sm hover:bg-surface-muted/20 text-text-on-dark"
                 aria-label="Announce objects"
               >
                 <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -220,7 +210,7 @@ export function AppShell({
         {/* Side Panel - Right side on desktop, bottom on mobile */}
         <div className={cn(
           'w-full lg:w-1/2 flex flex-col',
-          'lg:border-l lg:border-border-subtle'
+          'lg:border-l lg:border-border-on-dark'
         )}>
           {/* Scrollable Panels */}
           <div className="flex-1 overflow-y-auto p-4 lg:p-6 space-y-4">
@@ -236,17 +226,19 @@ export function AppShell({
             <DetectionList
               detections={detections}
               onSpeak={onSpeak}
+              isLoading={isLoading}
             />
 
             {/* OCR Results */}
             <OCRPanel
               results={ocrResults}
               onSpeak={onSpeak}
+              isLoading={isLoading}
             />
           </div>
 
           {/* Bottom Controls */}
-          <div className="p-4 lg:p-6 border-t border-border-subtle bg-bg-secondary/50 backdrop-blur-xl">
+          <div className="p-4 lg:p-6 border-t border-border-on-dark bg-bg-secondary/50 backdrop-blur-xl">
             <div className="max-w-md mx-auto space-y-3">
               {/* Quick Action Buttons */}
               <div className="grid grid-cols-3 gap-2">
@@ -294,7 +286,7 @@ export function AppShell({
               <Separator className="my-2" />
               <div className="grid grid-cols-2 gap-4">
                 <label className="flex items-center justify-between cursor-pointer">
-                  <span className="text-body-sm text-text-secondary">Auto Describe</span>
+                  <span className="text-sm text-text-secondary">Auto Describe</span>
                   <Switch
                     checked={autoDescribe}
                     onCheckedChange={onToggleAutoDescribe}
@@ -302,7 +294,7 @@ export function AppShell({
                   />
                 </label>
                 <label className="flex items-center justify-between cursor-pointer">
-                  <span className="text-body-sm text-text-secondary">High Contrast</span>
+                  <span className="text-sm text-text-secondary">High Contrast</span>
                   <Switch
                     checked={highContrast}
                     onCheckedChange={onToggleHighContrast}

@@ -7,6 +7,7 @@ and includes all API routers.
 
 import json
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -20,6 +21,7 @@ from .core.rate_limit import RateLimitMiddleware
 from .core.request_id import RequestIDMiddleware
 from .core.structured_logging import setup_structured_logging
 from .core.validation import get_max_frame_size_base64
+from .core.metrics import metrics_endpoint, init_app_info
 from .services.object_detection_service import get_object_detection_service
 from .services.vlm_service import get_vlm_service
 
@@ -70,6 +72,9 @@ async def lifespan(app: FastAPI):
         logger.warning(f"OCR service initialization failed: {e}")
 
     logger.info("Assistive AI Platform started successfully")
+
+    # Initialize Prometheus app info
+    init_app_info(version="1.0.0", environment=settings.environment)
 
     yield
 
@@ -122,17 +127,34 @@ from fastapi.middleware.cors import CORSMiddleware
 
 # For WebSocket support, we need to allow the upgrade request (GET with Upgrade headers)
 cors_allowed_methods = settings.allowed_methods + ["OPTIONS", "HEAD"]
-# Allow all origins for development (credentials must be False if using "*")
-# For production, use specific origins from settings
+
+# Explicit dev origins - no wildcard for security
 if settings.environment == "development":
+    dev_origins = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ]
+    # Allow tunnel origins for mobile testing (ngrok, cloudflare tunnel, etc.)
+    tunnel_host = os.getenv("TUNNEL_HOST")
+    if tunnel_host:
+        dev_origins.append(f"https://{tunnel_host}")
+        dev_origins.append(f"http://{tunnel_host}")
+
+    # Also allow LAN IPs for mobile/network testing (e.g., http://192.168.x.x:3000)
+    # In development, we allow all origins with credentials for easier testing
+    # This is safe because dev environment is not exposed to internet
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=False,
+        allow_origins=dev_origins,
+        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|(\d{1,3}\.){3}\d{1,3})(:\d+)?$",
+        allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
 else:
+    # Production: strict origins from settings
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins,
@@ -241,11 +263,12 @@ async def health_check():
         vlm_service = get_vlm_service()
         model_loaded = vlm_service._model_loaded
         device = vlm_service._device
+        model_name = vlm_service.config.get("model_name", "unknown")
 
         health_status["checks"]["vlm"] = {
             "status": "healthy" if model_loaded else "unhealthy",
             "model_loaded": model_loaded,
-            "model_name": vlm_service.model_name,
+            "model_name": model_name,
             "device": device
         }
         if not model_loaded:
@@ -313,6 +336,7 @@ async def root():
         "description": "Real-time computer vision and multimodal AI for visually impaired users",
         "endpoints": {
             "health": "/health",
+            "metrics": "/metrics",
             "detect": "/detect",
             "ocr": "/ocr",
             "describe": "/describe",
@@ -322,14 +346,19 @@ async def root():
     }
 
 
+@app.get("/metrics")
+async def metrics():
+    """Prometheus metrics endpoint."""
+    return await metrics_endpoint()
+
+
 # Include routers
 app.include_router(inference.router, prefix="/api", tags=["inference"])
 app.include_router(ocr.router, prefix="/api", tags=["ocr"])
 app.include_router(vlm.router, prefix="/api", tags=["vlm"])
 app.include_router(tts.router, prefix="/api", tags=["tts"])
-
-# Original WebSocket route added directly (include_router doesn't properly include websocket routes)
-app.router.websocket("/ws/{client_id}")(websocket.websocket_endpoint)
+from .api.websocket import websocket_endpoint
+app.router.websocket("/ws/{client_id}")(websocket_endpoint)
 
 # Test WebSocket route added directly
 from fastapi import WebSocket, WebSocketDisconnect

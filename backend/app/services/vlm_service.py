@@ -4,6 +4,7 @@ Handles scene description using Vision-Language Models (Mini-LLaVA, LLaVA, BLIP)
 Supports multiple model backends with quality assessment and fallback chain.
 """
 
+import concurrent.futures
 import logging
 import os
 import re
@@ -200,14 +201,19 @@ class VLMService:
                    f"local_path: {self.config.get('local_model_path', 'none')}")
 
     def _initialize_model(self):
-        """Lazy-load the Vision-Language Model with local path support and network fallback"""
+        """Lazy-load the Vision-Language Model with local path support, network fallback, and timeout"""
         if self._model_loaded:
             return
 
+        # Get timeout from config
         try:
-            logger.info(f"Loading VLM model ({self.model_type.value})...")
-            start_time = time.time()
+            settings = get_settings()
+            load_timeout = settings.vlm_load_timeout
+        except Exception:
+            load_timeout = 120  # Default 2 minutes
 
+        def _load_model():
+            """Inner function to load model - runs in thread pool with timeout"""
             model_name = self.config["model_name"]
 
             # Check for local model path override (for offline/development use)
@@ -221,7 +227,7 @@ class VLMService:
             elif local_model_path:
                 logger.warning(f"Local model path not found: {local_model_path}, falling back to HF")
 
-            # Load processor with timeout and local files support
+            # Load processor
             try:
                 self._processor = AutoProcessor.from_pretrained(
                     model_name,
@@ -261,7 +267,7 @@ class VLMService:
                 except ImportError:
                     logger.warning("bitsandbytes not available, falling back to full precision")
 
-            # Load model with local files support
+            # Load model
             model_class = self.config.get("model_class", "AutoModelForCausalLM")
             try:
                 if model_class == "BlipForConditionalGeneration":
@@ -290,10 +296,23 @@ class VLMService:
                 self._model = self._model.to(self._device)
             self._model.eval()
 
+        try:
+            logger.info(f"Loading VLM model ({self.model_type.value}) with {load_timeout}s timeout...")
+            start_time = time.time()
+
+            # Run model loading in thread pool with timeout
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                future = executor.submit(_load_model)
+                future.result(timeout=load_timeout)
+
             self.model_load_time = time.time() - start_time
             logger.info(f"VLM model ({self.model_type.value}) loaded successfully in {self.model_load_time:.2f} seconds")
             self._model_loaded = True
 
+        except concurrent.futures.TimeoutError:
+            logger.error(f"VLM model loading timed out after {load_timeout} seconds")
+            self._model_loaded = False
+            logger.warning("VLM model unavailable (timeout), will use fallback descriptions")
         except Exception as e:
             logger.error(f"Failed to load VLM model ({self.model_type.value}): {e}")
             self._model_loaded = False
@@ -657,6 +676,20 @@ def get_vlm_service(
                     load_in_4bit=load_in_4bit
                 )
     return _vlm_services[model_type]
+
+
+def reset_vlm_service(model_type: VLMModelType | None = None) -> None:
+    """Reset the singleton instance(s) (useful for config reload or testing).
+
+    Args:
+        model_type: Specific model type to reset, or None to reset all.
+    """
+    global _vlm_services
+    with _vlm_services_lock:
+        if model_type is None:
+            _vlm_services.clear()
+        elif model_type in _vlm_services:
+            del _vlm_services[model_type]
 
 
 def list_available_models() -> dict[str, dict]:

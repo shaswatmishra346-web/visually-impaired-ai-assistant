@@ -21,7 +21,7 @@ const Slider = React.forwardRef<
         <div className="flex items-center justify-between mb-2">
           <span className="label mb-0">{label}</span>
           {showValue && valueLabel && (
-            <span className="text-body-sm font-mono text-brand-400">{valueLabel}</span>
+            <span className="text-sm font-mono text-surface-muted">{valueLabel}</span>
           )}
         </div>
       )}
@@ -29,24 +29,27 @@ const Slider = React.forwardRef<
         ref={ref}
         className={cn(
           'relative flex h-4 w-full grow select-none items-center',
-          'disabled:opacity-50 disabled:cursor-not-allowed'
+          'disabled:opacity-40 disabled:cursor-not-allowed'
         )}
+        max={max}
+        min={min}
+        step={step}
         {...props}
       >
-        <SliderPrimitive.Track className="relative h-1.5 grow rounded-full bg-surface-700">
+        <SliderPrimitive.Track className="relative h-1.5 grow rounded-full bg-border-on-dark">
           <SliderPrimitive.Range
             className={cn(
-              'absolute h-full rounded-full bg-brand-500',
-              'transition-all duration-200 ease-out'
+              'absolute h-full rounded-full bg-surface-muted',
+              'transition-all duration-instant ease-standard'
             )}
           />
         </SliderPrimitive.Track>
         <SliderPrimitive.Thumb
           className={cn(
-            'block h-5 w-5 rounded-full bg-white border-2 border-brand-500',
-            'transition-all duration-200 ease-spring',
-            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 focus-visible:ring-offset-bg-primary',
-            'hover:scale-110 hover:border-brand-400',
+            'block h-5 w-5 rounded-full bg-surface-strong border-2 border-surface-muted',
+            'transition-all duration-instant ease-standard',
+            'focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface-base',
+            'hover:scale-110 hover:border-surface-muted',
             'active:scale-125',
             'disabled:cursor-not-allowed disabled:hover:scale-100'
           )}

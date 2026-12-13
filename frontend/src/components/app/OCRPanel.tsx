@@ -15,9 +15,11 @@ export interface OCRResult {
 
 export interface OCRPanelProps {
   results: OCRResult[]
-  onSpeak?: (text: string) => void
+// eslint-disable-next-line no-unused-vars
+  onSpeak?: (_text: string) => void
   maxVisible?: number
   className?: string
+  isLoading?: boolean
 }
 
 export function OCRPanel({
@@ -25,16 +27,54 @@ export function OCRPanel({
   onSpeak,
   maxVisible = 8,
   className,
+  isLoading = false,
 }: OCRPanelProps) {
   const visibleResults = results.slice(0, maxVisible)
 
-  if (results.length === 0) {
+  // Skeleton loader for loading state
+  if (isLoading) {
     return (
-      <Card variant="glass" padding="md" className={className}>
+      <Card variant="elevated" padding="md" className={className}>
         <CardHeader>
           <div className="flex items-center justify-between">
             <CardTitle className="flex items-center gap-2">
-              <span className="text-text-muted" aria-hidden="true">📝</span>
+              <span className="text-text-secondary" aria-hidden="true">📝</span>
+              Text Detected
+            </CardTitle>
+            <Badge variant="neutral" size="sm">—</Badge>
+          </div>
+        </CardHeader>
+        <CardContent className="p-0">
+          <div className="max-h-64 overflow-y-auto scrollbar-hide">
+            {[0, 1, 2].map((i) => (
+              <React.Fragment key={i}>
+                {i > 0 && <Separator className="mx-3 my-1 border-border-on-dark/50" />}
+                <div className="px-3 py-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex-1 min-w-0 space-y-2">
+                      <div className="h-5 w-full bg-border-on-dark/30 rounded animate-pulse-subtle font-mono" aria-hidden="true" />
+                      <div className="h-3 w-1/3 bg-border-on-dark/20 rounded animate-pulse-subtle" aria-hidden="true" />
+                    </div>
+                  </div>
+                </div>
+              </React.Fragment>
+            ))}
+          </div>
+          <div className="mt-3 pt-3 border-t border-border-on-dark/50">
+            <div className="h-12 w-full bg-border-on-dark/30 rounded animate-pulse-subtle" aria-hidden="true" />
+          </div>
+        </CardContent>
+      </Card>
+    )
+  }
+
+  if (results.length === 0) {
+    return (
+      <Card variant="elevated" padding="md" className={className}>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <CardTitle className="flex items-center gap-2">
+              <span className="text-text-secondary" aria-hidden="true">📝</span>
               Text Detected
             </CardTitle>
             <Badge variant="neutral" size="sm">0</Badge>
@@ -42,12 +82,12 @@ export function OCRPanel({
         </CardHeader>
         <CardContent>
           <div className="text-center py-8">
-            <svg className="mx-auto h-10 w-10 text-text-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <svg className="mx-auto h-10 w-10 text-text-secondary" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 19.5A2.5 2.5 0 016.5 17H20" />
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z" />
             </svg>
-            <p className="mt-3 text-body-md text-text-muted">No text detected</p>
-            <p className="mt-1 text-body-sm text-text-subtle">Point camera at text to read it</p>
+            <p className="mt-3 text-md text-text-secondary">No text detected</p>
+            <p className="mt-1 text-sm text-text-secondary">Point camera at text to read it</p>
           </div>
         </CardContent>
       </Card>
@@ -55,11 +95,11 @@ export function OCRPanel({
   }
 
   return (
-    <Card variant="glass" padding="md" className={cn('overflow-hidden', className)}>
+    <Card variant="elevated" padding="md" className={cn('overflow-hidden', className)}>
       <CardHeader>
         <div className="flex items-center justify-between flex-wrap gap-2">
           <CardTitle className="flex items-center gap-2">
-            <span className="text-text-muted" aria-hidden="true">📝</span>
+            <span className="text-text-secondary" aria-hidden="true">📝</span>
             Text Detected
           </CardTitle>
           <Badge variant="primary" size="sm">{results.length}</Badge>
@@ -69,20 +109,20 @@ export function OCRPanel({
         <div className="max-h-64 overflow-y-auto scrollbar-hide">
           {visibleResults.map((result, index) => (
             <React.Fragment key={index}>
-              {index > 0 && <Separator className="mx-3 my-1 border-border-subtle/50" />}
-              <div className="px-3 py-3 hover:bg-surface-800/50 transition-colors group">
+              {index > 0 && <Separator className="mx-3 my-1 border-border-on-dark/50" />}
+              <div className="px-3 py-3 hover:bg-surface-raised/50 transition-colors group">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex-1 min-w-0">
-                    <p className="text-body-md text-text-primary font-mono truncate">
+                    <p className="text-md text-text-primary font-mono truncate">
                       &ldquo;{result.text}&rdquo;
                     </p>
-                    <div className="mt-1.5 flex items-center gap-2 text-body-xs text-text-muted">
+                    <div className="mt-1.5 flex items-center gap-2 text-xs text-text-secondary">
                       <Badge variant="neutral" size="sm">
                         {Math.round(result.confidence * 100)}%
                       </Badge>
                       {result.bbox && (
-                        <span className="text-text-subtle">
-                          [{result.bbox[0]}, {result.bbox[1]}]→[{result.bbox[2]}, {result.bbox[3]}]
+                        <span className="text-text-secondary">
+                          [{result.bbox[0]}, {result.bbox[1]}]&rarr;[{result.bbox[2]}, {result.bbox[3]}]
                         </span>
                       )}
                     </div>
@@ -105,14 +145,14 @@ export function OCRPanel({
             </React.Fragment>
           ))}
           {results.length > maxVisible && (
-            <div className="px-3 py-2 text-center border-t border-border-subtle/50">
-              <span className="text-body-xs text-text-muted">
+            <div className="px-3 py-2 text-center border-t border-border-on-dark/50">
+              <span className="text-xs text-text-secondary">
                 +{results.length - maxVisible} more text regions
               </span>
             </div>
           )}
         </div>
-        <div className="mt-3 pt-3 border-t border-border-subtle/50">
+        <div className="mt-3 pt-3 border-t border-border-on-dark/50">
           <Button
             variant="secondary"
             size="sm"

@@ -45,7 +45,7 @@ MAX_FRAME_SIZE_BASE64 = get_max_frame_size_base64()
 
 # WebSocket heartbeat settings
 WS_HEARTBEAT_INTERVAL = settings.ws_heartbeat_interval  # seconds
-WS_HEARTBEAT_TIMEOUT = WS_HEARTBEAT_INTERVAL * 3  # 3x interval for timeout
+WS_HEARTBEAT_TIMEOUT = WS_HEARTBEAT_INTERVAL * 5  # 5x interval for timeout (more tolerant for slow networks)
 
 # Thread pool for CPU/GPU-bound inference tasks (prevents blocking event loop)
 # Max workers = number of CPU cores or 4, whichever is smaller
@@ -86,7 +86,7 @@ class ConnectionManager:
         self.active_connections: list[WebSocket] = []
 
     async def connect(self, websocket: WebSocket, max_msg_size: int | None = None):
-        await websocket.accept(max_msg_size=max_msg_size)
+        await websocket.accept()
         self.active_connections.append(websocket)
         logger.info(f"WebSocket connected. Total connections: {len(self.active_connections)}")
 
@@ -200,6 +200,32 @@ def run_local_emergency_check(image: np.ndarray, detections: list, emergency_sta
     return check_emergency_conditions(detections, emergency_state, image.shape[1], image.shape[0])
 
 
+def validate_image_content(img: np.ndarray, max_dim: int = 1920) -> tuple[bool, str]:
+    """Validate decoded image is safe and within bounds."""
+    if img is None:
+        return False, "Invalid image format"
+
+    h, w = img.shape[:2]
+
+    # Dimension limits
+    if w > max_dim or h > max_dim:
+        return False, f"Image dimensions ({w}x{h}) exceed maximum {max_dim}px"
+
+    if w < 32 or h < 32:
+        return False, "Image too small (minimum 32x32)"
+
+    # Aspect ratio sanity check (prevent extreme ratios from zip bombs)
+    aspect = max(w, h) / min(w, h)
+    if aspect > 10:
+        return False, f"Extreme aspect ratio ({aspect:.1f}:1) - possible malicious image"
+
+    # Check for degenerate images (all same color = possible attack)
+    if img.std() < 1.0:
+        return False, "Image appears to be solid color / degenerate"
+
+    return True, ""
+
+
 # Simple test WebSocket endpoint without auth
 @router.websocket("/ws-test/{client_id}")
 async def websocket_test_endpoint(
@@ -238,15 +264,12 @@ async def get_optional_ws_user_id(
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
 
 
-@router.websocket("/ws/{client_id}")
 async def websocket_endpoint(
     websocket: WebSocket,
     client_id: str,
     user_id: str = Depends(get_optional_ws_user_id)
 ):
-    # Set max message size to prevent OOM from oversized frames
-    max_msg_size = settings.ws_max_message_size
-    await manager.connect(websocket, max_msg_size=max_msg_size)
+    await manager.connect(websocket)
     logger.info(f"WebSocket connected for user: {user_id}")
 
     # Initialize services
@@ -291,6 +314,138 @@ async def websocket_endpoint(
     # Start heartbeat task
     heartbeat_task = asyncio.create_task(heartbeat_sender())
 
+    # Backpressure handling: bounded frame queue
+    # Max 5 frames queued to handle brief processing spikes without dropping frames
+    frame_queue: asyncio.Queue = asyncio.Queue(maxsize=5)
+    queue_full_count = 0
+
+    async def frame_processor():
+        """Background task to process frames from queue."""
+        nonlocal queue_full_count
+        while True:
+            try:
+                # Get frame from queue (waits if empty)
+                frame_data = await frame_queue.get()
+                if frame_data is None:  # Shutdown signal
+                    break
+
+                frame_b64, receive_time = frame_data
+
+                # Decode base64 image
+                try:
+                    img_data = base64.b64decode(frame_b64)
+
+                    max_frame_size = settings.max_frame_size_bytes
+                    if len(img_data) > max_frame_size:
+                        await websocket.send_text(json.dumps({
+                            "error": f"Decoded frame size exceeds maximum allowed ({max_frame_size} bytes)"
+                        }))
+                        continue
+
+                    nparr = np.frombuffer(img_data, np.uint8)
+                    img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+                    if img is None:
+                        await websocket.send_text(json.dumps({"error": "Invalid image"}))
+                        continue
+
+                    valid, msg = validate_image_content(img, settings.max_frame_dimension)
+                    if not valid:
+                        await websocket.send_text(json.dumps({"error": f"Invalid image: {msg}"}))
+                        continue
+                except Exception as e:
+                    await websocket.send_text(json.dumps({"error": f"Could not process image: {e}"}))
+                    continue
+
+                # Initialize response containers
+                detections = []
+                ocr_results = []
+                scene_description = ""
+                vlm_source = "unknown"
+                vlm_fallback = False
+
+                # Process frame with inference services
+                processing_failed = False
+
+                # Call object detection service directly
+                try:
+                    detection_result = detection_service.detect_objects(img)
+                    raw_detections = detection_result.get('detections', [])
+
+                    # Format detections with distance and direction estimation
+                    image_height, image_width = img.shape[:2]
+
+                    for det in raw_detections:
+                        formatted = format_detection(det, image_width, image_height)
+                        detections.append(formatted)
+
+                except Exception as e:
+                    logger.error(f"Detection failed: {e}")
+                    processing_failed = True
+
+                # Call OCR service directly
+                try:
+                    ocr_results = ocr_service.recognize_text(img)
+                except Exception as e:
+                    logger.error(f"OCR failed: {e}")
+                    processing_failed = True
+
+                # Call VLM service directly (with detections for template fallback)
+                try:
+                    vlm_result = vlm_service.describe_scene(img, detections)
+                    scene_description = vlm_result.get("description", "")
+                    vlm_source = vlm_result.get("source", "unknown")
+                    vlm_fallback = vlm_result.get("fallback", False)
+                except Exception as e:
+                    logger.error(f"VLM failed: {e}")
+                    scene_description = "Scene description temporarily unavailable"
+                    processing_failed = True
+
+                # Check emergency conditions (works offline too)
+                emergency_alerts = check_emergency_conditions(detections, emergency_state, img.shape[1], img.shape[0])
+
+                # Track consecutive failures for offline mode detection
+                if processing_failed:
+                    consecutive_failures += 1
+                else:
+                    consecutive_failures = 0
+
+                # Detect offline mode (backend services failing)
+                was_offline = offline_mode
+                if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+                    offline_mode = True
+                elif consecutive_failures == 0:
+                    offline_mode = False
+
+                # Notify client of mode change
+                if offline_mode != was_offline:
+                    await websocket.send_text(json.dumps({
+                        "type": "mode_change",
+                        "offline_mode": offline_mode,
+                        "message": "Switched to offline mode - core safety features active" if offline_mode else "Back online - all features restored"
+                    }))
+
+                # Send back the combined results
+                result = {
+                    "detections": detections,
+                    "ocr_results": ocr_results,
+                    "scene_description": scene_description,
+                    "vlm_source": vlm_source,
+                    "vlm_fallback": vlm_fallback,
+                    "offline_mode": offline_mode,
+                    "emergency_alerts": emergency_alerts
+                }
+                await websocket.send_text(json.dumps(result))
+
+                frame_queue.task_done()
+
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.error(f"Frame processor error: {e}")
+
+    # Start frame processor task
+    processor_task = asyncio.create_task(frame_processor())
+
     try:
         while True:
             # Check for stale connection (no pong received within timeout)
@@ -334,106 +489,31 @@ async def websocket_endpoint(
                 continue
             last_frame_hash = frame_hash
 
-            # Decode base64 image
-            try:
-                img_data = base64.b64decode(frame_b64)
-
-                # Additional validation: check decoded size
-                max_frame_size = settings.max_frame_size_bytes
-                if len(img_data) > max_frame_size:
-                    await websocket.send_text(json.dumps({
-                        "error": f"Decoded frame size exceeds maximum allowed ({max_frame_size} bytes)"
-                    }))
-                    continue
-
-                nparr = np.frombuffer(img_data, np.uint8)
-                img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-                if img is None:
-                    await websocket.send_text(json.dumps({"error": "Invalid image"}))
-                    continue
-            except Exception as e:
-                await websocket.send_text(json.dumps({"error": f"Could not process image: {e}"}))
+            # Basic validation before queueing (quick checks)
+            if len(frame_b64) > MAX_FRAME_SIZE_BASE64:
+                max_kb = settings.max_frame_size_bytes // 1024
+                await websocket.send_text(json.dumps({
+                    "error": f"Frame size exceeds maximum allowed ({max_kb}KB decoded)"
+                }))
                 continue
 
-            # Initialize response containers
-            detections = []
-            ocr_results = []
-            scene_description = ""
-            vlm_source = "unknown"
-            vlm_fallback = False
-
-            # Process frame with inference services
-            processing_failed = False
-
-            # Call object detection service directly
+            # Queue frame for processing (with backpressure)
             try:
-                detection_result = detection_service.detect_objects(img)
-                raw_detections = detection_result.get('detections', [])
-
-                # Format detections with distance and direction estimation
-                image_height, image_width = img.shape[:2]
-
-                for det in raw_detections:
-                    formatted = format_detection(det, image_width, image_height)
-                    detections.append(formatted)
-
-            except Exception as e:
-                logger.error(f"Detection failed: {e}")
-                processing_failed = True
-
-            # Call OCR service directly
-            try:
-                ocr_results = ocr_service.recognize_text(img)
-            except Exception as e:
-                logger.error(f"OCR failed: {e}")
-                processing_failed = True
-
-            # Call VLM service directly (with detections for template fallback)
-            try:
-                vlm_result = vlm_service.describe_scene(img, detections)
-                scene_description = vlm_result.get("description", "")
-                vlm_source = vlm_result.get("source", "unknown")
-                vlm_fallback = vlm_result.get("fallback", False)
-            except Exception as e:
-                logger.error(f"VLM failed: {e}")
-                scene_description = "Scene description temporarily unavailable"
-                processing_failed = True
-
-            # Check emergency conditions (works offline too)
-            emergency_alerts = check_emergency_conditions(detections, emergency_state, img.shape[1], img.shape[0])
-
-            # Track consecutive failures for offline mode detection
-            if processing_failed:
-                consecutive_failures += 1
-            else:
-                consecutive_failures = 0
-
-            # Detect offline mode (backend services failing)
-            was_offline = offline_mode
-            if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
-                offline_mode = True
-            elif consecutive_failures == 0:
-                offline_mode = False
-
-            # Notify client of mode change
-            if offline_mode != was_offline:
+                # Non-blocking put with timeout - drops frame if queue full
+                await asyncio.wait_for(
+                    frame_queue.put((frame_b64, time.time())),
+                    timeout=0.1
+                )
+            except asyncio.TimeoutError:
+                queue_full_count += 1
+                if queue_full_count % 10 == 1:  # Log every 10th drop
+                    logger.warning(f"Frame queue full, dropping frame (count: {queue_full_count})")
+                # Optionally notify client
                 await websocket.send_text(json.dumps({
-                    "type": "mode_change",
-                    "offline_mode": offline_mode,
-                    "message": "Switched to offline mode - core safety features active" if offline_mode else "Back online - all features restored"
+                    "type": "frame_dropped",
+                    "reason": "Processing backlog - frame dropped"
                 }))
-
-            # Send back the combined results
-            result = {
-                "detections": detections,
-                "ocr_results": ocr_results,
-                "scene_description": scene_description,
-                "vlm_source": vlm_source,
-                "vlm_fallback": vlm_fallback,
-                "offline_mode": offline_mode,
-                "emergency_alerts": emergency_alerts
-            }
-            await websocket.send_text(json.dumps(result))
+                continue
 
     except WebSocketDisconnect:
         pass
@@ -447,6 +527,15 @@ async def websocket_endpoint(
                 await asyncio.wait_for(heartbeat_task, timeout=1.0)
             except (TimeoutError, asyncio.CancelledError):
                 pass
+
+        # Stop frame processor
+        if 'processor_task' in locals() and processor_task and not processor_task.done():
+            await frame_queue.put(None)  # Shutdown signal
+            try:
+                await asyncio.wait_for(processor_task, timeout=2.0)
+            except (TimeoutError, asyncio.CancelledError):
+                processor_task.cancel()
+
         manager.disconnect(websocket)
 
 
