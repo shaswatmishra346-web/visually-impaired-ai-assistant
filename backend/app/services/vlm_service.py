@@ -465,14 +465,23 @@ class VLMService:
         inputs = {k: v.to(self._device) for k, v in inputs.items()}
 
         with torch.no_grad():
-            outputs = self._model.generate(
-                **inputs,
-                max_new_tokens=self.max_new_tokens,
-                do_sample=False,  # Deterministic for consistency
-                return_dict_in_generate=True,
-                output_scores=True,
-                pad_token_id=self._processor.tokenizer.eos_token_id if hasattr(self._processor, 'tokenizer') else None
-            )
+            # Remove pad_token_id from inputs if present (processor may add it)
+            # to avoid "multiple values for keyword argument 'pad_token_id'" error
+            inputs.pop("pad_token_id", None)
+
+            generate_kwargs = {
+                "max_new_tokens": self.max_new_tokens,
+                "do_sample": False,  # Deterministic for consistency
+                "return_dict_in_generate": True,
+                "output_scores": True,
+            }
+            # Add pad_token_id only for LLaVA-style models (decoder-only/causal LM)
+            # BLIP is encoder-decoder and doesn't need pad_token_id for generation
+            if self.model_type != VLMModelType.BLIP:
+                if hasattr(self._processor, 'tokenizer') and self._processor.tokenizer is not None:
+                    generate_kwargs["pad_token_id"] = self._processor.tokenizer.eos_token_id
+
+            outputs = self._model.generate(**inputs, **generate_kwargs)
 
         # Decode response
         if self.model_type == VLMModelType.BLIP:

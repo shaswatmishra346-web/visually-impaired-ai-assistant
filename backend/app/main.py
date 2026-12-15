@@ -8,10 +8,13 @@ and includes all API routers.
 import json
 import logging
 import os
+import re
 from contextlib import asynccontextmanager
+from typing import Callable
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .api import inference, ocr, tts, vlm, websocket
 from .api.websocket import INFERENCE_EXECUTOR
@@ -27,6 +30,43 @@ from .services.vlm_service import get_vlm_service
 
 # Load settings first (needed for logging config)
 settings = get_settings()
+
+# WebSocket CORS Middleware - adds Access-Control-Allow-Origin to WebSocket handshake
+class WebSocketCORSMiddleware:
+    def __init__(self, app: ASGIApp, allow_origins: list[str] | None = None, allow_origin_regex: str | None = None):
+        self.app = app
+        self.allow_origins = allow_origins or []
+        self.allow_origin_regex = re.compile(allow_origin_regex) if allow_origin_regex else None
+
+    def is_origin_allowed(self, origin: str) -> bool:
+        if origin in self.allow_origins:
+            return True
+        if self.allow_origin_regex and self.allow_origin_regex.match(origin):
+            return True
+        return False
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        if scope["type"] == "websocket":
+            # Extract Origin header
+            headers = dict(scope.get("headers", []))
+            origin = headers.get(b"origin", b"").decode("latin-1")
+
+            if origin and self.is_origin_allowed(origin):
+                # Wrap send to inject CORS headers into websocket.accept
+                async def send_wrapper(message):
+                    if message["type"] == "websocket.accept":
+                        message.setdefault("headers", [])
+                        message["headers"].extend([
+                            (b"access-control-allow-origin", origin.encode("latin-1")),
+                            (b"access-control-allow-credentials", b"true"),
+                        ])
+                    await send(message)
+
+                await self.app(scope, receive, send_wrapper)
+                return
+
+        await self.app(scope, receive, send)
+
 
 # Configure structured logging
 setup_structured_logging(
@@ -122,6 +162,20 @@ if settings.rate_limit_enabled:
 app.add_middleware(RequestIDMiddleware)
 logger.info("Request ID middleware enabled")
 
+# WebSocket CORS Middleware - must be added BEFORE CORSMiddleware to handle WebSocket upgrade
+app.add_middleware(
+    WebSocketCORSMiddleware,
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:3002",
+        "http://127.0.0.1:3002",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ],
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|(\d{1,3}\.){3}\d{1,3})(:\d+)?$",
+)
+
 # CORS middleware for frontend communication
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -133,6 +187,8 @@ if settings.environment == "development":
     dev_origins = [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
+        "http://localhost:3002",
+        "http://127.0.0.1:3002",
         "http://localhost:8000",
         "http://127.0.0.1:8000",
     ]

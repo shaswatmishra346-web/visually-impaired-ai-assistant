@@ -42,6 +42,7 @@ interface WSMessage {
 }
 
 export default function AssistiveApp() {
+  console.log('[AssistiveApp] Component mounting on client')
   const webcamRef = useRef<CameraViewRef>(null)
   const wsRef = useRef<WebSocket | null>(null)
   const lastFrameTime = useRef(0)
